@@ -1,3 +1,6 @@
+import logging
+import os
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -137,3 +140,85 @@ def test_origin_validation() -> None:
     assert is_origin_allowed("http://localhost:8000/some/path", base_url) is True
     assert is_origin_allowed("https://localhost:8000", base_url) is False
     assert is_origin_allowed("http://evil.example.com", base_url) is False
+
+
+def _read_file_sync(path: Path) -> str:
+    assert path.is_file()
+    return path.read_text(encoding="utf-8")
+
+
+async def test_fake_auth_file_persistence_scrypt_and_logged_links(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store_file = tmp_path / "tmp" / "fake_auth.json"
+    raw_password = "MySuperSecretPassword42!"
+
+    p1 = FakeAuthProvider(store_path=store_file, app_base_url="http://localhost:8000")
+    with caplog.at_level(logging.WARNING):
+        reg_result = await p1.sign_up(
+            email="anna@example.com",
+            password=raw_password,
+            first_name="Анна",
+            last_name="Петрова",
+            profession="Юрист",
+        )
+
+    file_text = _read_file_sync(store_file)
+    assert raw_password not in file_text
+    assert "password_salt" in file_text
+    assert "password_hash" in file_text
+
+    signup_token = p1.get_signup_token_hash("anna@example.com")
+    assert signup_token is not None
+    expected_signup_url = (
+        f"http://localhost:8000/auth/confirm?token_hash={signup_token}&type=signup"
+    )
+    assert any(
+        "anna@example.com" in rec.message and expected_signup_url in rec.message
+        for rec in caplog.records
+    )
+
+    # Second provider instance reading the same store file sees the user and shares signing keys
+    p2 = FakeAuthProvider(store_path=store_file, app_base_url="http://localhost:8000")
+    session_p2 = await p2.verify_email_link(signup_token, "signup")
+    assert session_p2.user.user_id == reg_result.user.user_id
+    assert session_p2.user.first_name == "Анна"
+
+    # p1 accepts token issued by p2, and p2 accepts token issued by p1
+    assert await p1.get_user_id(session_p2.access_token) == reg_result.user.user_id
+    session_p1 = await p1.sign_in("anna@example.com", raw_password)
+    assert await p2.get_user_id(session_p1.access_token) == reg_result.user.user_id
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        await p2.send_password_reset("anna@example.com")
+
+    recovery_token = p1.get_recovery_token_hash("anna@example.com")
+    assert recovery_token is not None
+    expected_recovery_url = (
+        f"http://localhost:8000/auth/confirm?token_hash={recovery_token}&type=recovery"
+    )
+    assert any(
+        "anna@example.com" in rec.message and expected_recovery_url in rec.message
+        for rec in caplog.records
+    )
+
+
+async def test_fake_auth_without_store_path_creates_no_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeAuthProvider()
+    await provider.sign_up(
+        email="inmemory@example.com",
+        password="password123",
+        first_name="Иван",
+        last_name="Иванов",
+        profession="Инженер",
+    )
+    token_hash = provider.get_signup_token_hash("inmemory@example.com")
+    assert token_hash is not None
+    await provider.verify_email_link(token_hash, "signup")
+    assert os.listdir(tmp_path) == []

@@ -22,7 +22,11 @@ def create_auth_provider(app_settings: Settings) -> AuthProvider:
         if app_settings.ENV == "production":
             msg = "FakeAuthProvider is forbidden when ENV is 'production'."
             raise ValueError(msg)
-        return FakeAuthProvider()
+        store_path = app_settings.FAKE_AUTH_STORE_PATH or None
+        return FakeAuthProvider(
+            store_path=store_path,
+            app_base_url=app_settings.APP_BASE_URL,
+        )
     return SupabaseAuthProvider(
         supabase_url=app_settings.SUPABASE_URL,
         supabase_anon_key=app_settings.SUPABASE_ANON_KEY,

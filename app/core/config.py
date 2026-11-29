@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     SUPABASE_URL: str = "https://example.supabase.co"
     SUPABASE_ANON_KEY: str = "public-anon-key-placeholder"
+    FAKE_AUTH_STORE_PATH: str = ""
     APP_BASE_URL: str = "http://localhost:8000"
     SECRET_KEY: str = _DEFAULT_DEV_SECRET_KEY
 
