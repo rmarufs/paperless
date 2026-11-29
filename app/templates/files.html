@@ -2,8 +2,141 @@
 
 {% block title %}{{ t("page.files.title") }} — {{ t("brand.name") }}{% endblock %}
 
+{% block head %}
+<link rel="stylesheet" href="/static/css/files.css">
+{% endblock %}
+
 {% block content %}
-<div class="page-container">
-  <h1 class="page-title">{{ t("page.files.title") }}</h1>
+<section class="files-page" id="files-page" data-lang="{{ lang }}">
+  <h1 class="sr-only">{{ t("page.files.title") }}</h1>
+
+  <div class="ftool">
+    <div class="search">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5"/>
+        <path d="m10.5 10.5 3 3"/>
+      </svg>
+      <input
+        type="search"
+        id="files-search"
+        class="search-input"
+        placeholder="{{ t('files.search.placeholder') }}"
+        aria-label="{{ t('files.search.aria') }}"
+        autocomplete="off"
+      >
+      <button
+        type="button"
+        id="files-search-clear"
+        class="search-clear"
+        aria-label="{{ t('files.search.clear_aria') }}"
+        hidden
+      >
+        <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="chips files-chips" id="files-chips" role="group" aria-label="{{ t('files.chips.aria') }}">
+      <button type="button" class="chip on" data-collection-id="">{{ t("files.chip.all") }}</button>
+    </div>
+
+    <div class="files-meta-row">
+      <span class="files-counter" id="files-counter" aria-live="polite">
+        {{ t("files.counter").replace("{used}", "0").replace("{limit}", "100") }}
+      </span>
+      <button
+        type="button"
+        id="files-sort-toggle"
+        class="sort-toggle"
+        aria-label="{{ t('files.sort.toggle_aria') }}"
+        data-sort="date"
+      >{{ t("files.sort.date") }}</button>
+    </div>
+
+    <div class="upl">
+      <button type="button" class="btn soft" id="files-upload-btn">{{ t("files.upload.btn") }}</button>
+      <p class="hint">{{ t("files.upload.hint") }}</p>
+    </div>
+  </div>
+
+  <div id="files-alert" class="files-alert" role="alert" hidden>
+    <span id="files-alert-text" class="files-alert-text"></span>
+    <button
+      type="button"
+      id="files-alert-dismiss"
+      class="files-alert-dismiss"
+      aria-label="{{ t('files.alert.dismiss_aria') }}"
+    >
+      <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5"/>
+      </svg>
+    </button>
+  </div>
+
+  <div class="files-content" id="files-content">
+    <div class="card files-list" id="files-list" hidden>
+      <div class="files-list-head" aria-hidden="true">
+        <span></span>
+        <span>{{ t("files.table.name") }}</span>
+        <span>{{ t("files.table.collection") }}</span>
+        <span>{{ t("files.table.size") }}</span>
+        <span>{{ t("files.table.uploaded") }}</span>
+        <span>{{ t("files.table.status") }}</span>
+        <span></span>
+      </div>
+      <div id="files-list-body" role="list" aria-label="{{ t('files.table.aria') }}"></div>
+    </div>
+
+    <div class="card files-empty" id="files-empty" hidden>
+      <p class="files-empty-title" id="files-empty-title">{{ t("files.empty.title") }}</p>
+      <p class="files-empty-sub" id="files-empty-sub">{{ t("files.empty.subtitle") }}</p>
+      <button type="button" class="btn soft" id="files-empty-upload-btn">{{ t("files.upload.btn") }}</button>
+    </div>
+  </div>
+
+  <input
+    type="file"
+    id="files-upload-input"
+    class="sr-only"
+    accept=".pdf,.doc,.docx,.txt,.xls,.xlsx,.csv"
+    multiple
+    tabindex="-1"
+  >
+  <input
+    type="file"
+    id="files-replace-input"
+    class="sr-only"
+    accept=".pdf,.doc,.docx,.txt,.xls,.xlsx,.csv"
+    tabindex="-1"
+  >
+</section>
+
+<div id="files-action-menu" class="action-menu-popover" popover="auto">
+  <div id="files-action-menu-list" class="action-menu-list" focusgroup="menu nomemory"></div>
 </div>
+
+<dialog id="files-confirm-dialog" class="app-dialog" closedby="any" aria-labelledby="confirm-dialog-title">
+  <h1 id="confirm-dialog-title" class="dialog-title"></h1>
+  <p id="confirm-dialog-body" class="dialog-body"></p>
+  <form method="dialog" class="dialog-actions">
+    <button type="submit" value="cancel" class="btn dialog-btn-cancel" autofocus>{{ t("files.dialog.cancel") }}</button>
+    <button type="submit" value="confirm" id="confirm-dialog-submit" class="btn btn-danger">{{ t("files.dialog.delete_confirm") }}</button>
+  </form>
+</dialog>
+
+<dialog id="files-move-dialog" class="app-dialog" closedby="any" aria-labelledby="move-dialog-title">
+  <h1 id="move-dialog-title" class="dialog-title">{{ t("files.dialog.move_title") }}</h1>
+  <p id="move-dialog-body" class="dialog-body"></p>
+  <div id="move-dialog-list" class="dialog-choice-list"></div>
+  <form method="dialog" class="dialog-actions">
+    <button type="submit" value="cancel" class="btn dialog-btn-cancel" autofocus>{{ t("files.dialog.cancel") }}</button>
+  </form>
+</dialog>
+
+<script id="files-i18n" type="application/json">{{ files_i18n | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/files.js" defer></script>
 {% endblock %}

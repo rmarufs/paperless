@@ -394,6 +394,34 @@ class FileService:
             raise FileServiceError(FileErrorCode.FILE_NOT_FOUND, 404)
         return file_row
 
+    async def move_file(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        *,
+        collection_id: UUID,
+    ) -> File:
+        await set_rls_user(session, user_id)
+        existing = await _file_repo.get_for_update(session, user_id, file_id)
+        if existing is None:
+            raise FileServiceError(FileErrorCode.FILE_NOT_FOUND, 404)
+
+        target_collection = await _collection_repo.get_by_id(session, user_id, collection_id)
+        if target_collection is None:
+            raise FileServiceError(FileErrorCode.COLLECTION_NOT_FOUND, 404)
+
+        updated = await _file_repo.update_collection(
+            session,
+            user_id,
+            file_id,
+            collection_id=target_collection.id,
+        )
+        if updated is None:
+            raise FileServiceError(FileErrorCode.FILE_NOT_FOUND, 404)
+        await session.commit()
+        return updated
+
     async def delete_file(
         self,
         session: AsyncSession,

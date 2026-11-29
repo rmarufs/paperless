@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import router as auth_router
+from app.api.collections import router as collections_router
 from app.api.files import router as files_router
 from app.api.health import router as health_router
 from app.core.auth import get_active_settings
@@ -18,6 +19,7 @@ from app.core.i18n import resolve_lang, t
 from app.db.session import async_session_maker, engine
 from app.integrations.auth import AuthError, AuthErrorCode, AuthProvider, create_auth_provider
 from app.integrations.auth.types import AuthSession
+from app.services.collections import CollectionServiceError
 from app.services.files import AsyncFileProcessor, FileProcessor, FileServiceError
 from app.services.ingestion import IngestionError, IngestionErrorCode
 from app.web.pages import router as pages_router
@@ -91,6 +93,20 @@ def create_app(
             },
         )
 
+    @application.exception_handler(CollectionServiceError)
+    async def handle_collection_service_error(
+        request: Request,
+        exc: CollectionServiceError,
+    ) -> JSONResponse:
+        lang = resolve_lang(request.cookies.get("lang"))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": str(exc.code),
+                "detail": t(exc.i18n_key, lang),
+            },
+        )
+
     @application.exception_handler(FileServiceError)
     async def handle_file_service_error(
         request: Request,
@@ -153,6 +169,7 @@ def create_app(
     application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(collections_router)
     application.include_router(files_router)
     application.include_router(pages_router)
     return application

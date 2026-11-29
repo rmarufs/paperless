@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthenticatedUser, current_user
 from app.db.session import get_db_session
-from app.schemas.files import FileAcceptedResponse, FileItemResponse, FileListResponse
+from app.schemas.files import (
+    FileAcceptedResponse,
+    FileItemResponse,
+    FileListResponse,
+    FileUpdateRequest,
+)
 from app.services.files import (
     FileErrorCode,
     FileProcessor,
@@ -254,6 +259,23 @@ async def get_file(
 ) -> FileItemResponse:
     file_row = await file_service.get_file(db_session, user.user_id, file_id)
     return FileItemResponse.model_validate(file_row)
+
+
+@router.patch("/{file_id}", response_model=FileItemResponse)
+async def move_file(
+    file_id: UUID,
+    payload: FileUpdateRequest,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+) -> FileItemResponse:
+    updated = await file_service.move_file(
+        db_session,
+        user.user_id,
+        file_id,
+        collection_id=payload.collection_id,
+    )
+    return FileItemResponse.model_validate(updated)
 
 
 @router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

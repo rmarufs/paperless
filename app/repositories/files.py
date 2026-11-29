@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.file import File
@@ -172,6 +172,42 @@ class FileRepository:
         await session.flush()
         await session.refresh(file_row)
         return file_row
+
+    async def update_collection(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        *,
+        collection_id: UUID,
+    ) -> File | None:
+        file_row = await self.get_for_update(session, user_id, file_id)
+        if file_row is None:
+            return None
+        file_row.collection_id = collection_id
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def move_collection_files(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        *,
+        from_collection_id: UUID,
+        to_collection_id: UUID,
+    ) -> int:
+        stmt = (
+            update(File)
+            .where(
+                File.user_id == user_id,
+                File.collection_id == from_collection_id,
+            )
+            .values(collection_id=to_collection_id)
+            .returning(File.id)
+        )
+        result = await session.execute(stmt)
+        return len(result.all())
 
     async def delete_by_id(
         self,

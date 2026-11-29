@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.core.auth import AuthenticatedUser, get_active_settings, optional_current_user
-from app.core.i18n import make_translator, resolve_lang, resolve_theme
+from app.core.i18n import TRANSLATIONS, make_translator, resolve_lang, resolve_theme
 
 router = APIRouter()
 
@@ -54,6 +54,24 @@ async def home_page(
     return templates.TemplateResponse(request=request, name="home.html", context=context)
 
 
+_FILES_I18N_PREFIXES = (
+    "files.",
+    "status.",
+    "collections.",
+    "ingestion.error.",
+)
+
+
+def _files_page_translations(lang: str) -> dict[str, str]:
+    resolved = resolve_lang(lang)
+    catalog = TRANSLATIONS[resolved]
+    return {
+        key: value
+        for key, value in catalog.items()
+        if key == "collection.default" or key.startswith(_FILES_I18N_PREFIXES)
+    }
+
+
 @router.get("/files", response_class=HTMLResponse)
 async def files_page(
     request: Request,
@@ -61,10 +79,12 @@ async def files_page(
 ) -> Response:
     if user is None:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    lang = resolve_lang(request.cookies.get("lang"))
     context = _build_page_context(
         request,
         active_section="files",
         is_authenticated=True,
+        extra={"files_i18n": _files_page_translations(lang)},
     )
     return templates.TemplateResponse(request=request, name="files.html", context=context)
 

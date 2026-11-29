@@ -33,6 +33,10 @@ class FileAcceptedResponse(BaseModel):
     collection_id: UUID
 
 
+class FileUpdateRequest(BaseModel):
+    collection_id: UUID
+
+
 class FileListResponse(BaseModel):
     items: list[FileItemResponse]
     used: int
