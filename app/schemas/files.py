@@ -19,6 +19,7 @@ class FileItemResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     last_opened_at: datetime | None
+    last_opened_from: str | None = None
 
 
 class FileAcceptedResponse(BaseModel):
@@ -41,3 +42,11 @@ class FileListResponse(BaseModel):
     items: list[FileItemResponse]
     used: int
     limit: int
+
+
+class FileContentPartResponse(BaseModel):
+    part: int
+    total_parts: int
+    html: str
+    page_from: int | None = None
+    page_to: int | None = None

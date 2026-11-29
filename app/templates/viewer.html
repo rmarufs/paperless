@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+
+{% block title %}{{ doc.file.title }} — {{ t("brand.name") }}{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/static/css/viewer.css">
+{% endblock %}
+
+{% block content %}
+<div class="viewer-shell" id="viewer-shell">
+  <header class="vhd">
+    <a href="{{ back_url }}" class="back" id="viewer-back" aria-label="{{ t('viewer.back_aria') }}">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 3 5 8l5 5"/>
+      </svg>
+    </a>
+
+    <div class="tt">
+      <div class="t1-row">
+        <h1 class="t1">{{ doc.file.title }}</h1>
+        {% if doc.is_updating %}
+        <span class="viewer-updating" id="viewer-updating">{{ t("viewer.updating") }}</span>
+        {% endif %}
+      </div>
+      <div class="t2" id="viewer-subtitle" aria-live="polite">
+        {% if doc.total_pages is not none %}
+          <span id="viewer-location">{{ t("viewer.page_of").replace("{page}", doc.initial_page|string).replace("{total}", doc.total_pages|string) }}</span>
+        {% elif doc.initial_sheet %}
+          <span id="viewer-location">{{ t("viewer.sheet_label").replace("{sheet}", doc.initial_sheet) }}</span>
+        {% else %}
+          <span id="viewer-location" hidden></span>
+        {% endif %}
+        {% if doc.fragments %}
+          <span class="t2-frag-desktop" id="viewer-desktop-frag-wrap">
+            {% if doc.total_pages is not none or doc.initial_sheet %}<span class="t2-sep" aria-hidden="true"> · </span>{% endif %}
+            <button
+              type="button"
+              class="t2-frag-btn"
+              id="viewer-desktop-frag"
+              data-action="next-fragment"
+              aria-label="{{ t('viewer.fragment_jump_aria') }}"
+            >{% if doc.total_pages is not none or doc.initial_sheet %}{{ t("viewer.fragment_of").replace("{current}", "1").replace("{total}", doc.fragments|length|string) }}{% else %}{{ t("viewer.fragment_of_cap").replace("{current}", "1").replace("{total}", doc.fragments|length|string) }}{% endif %}</button>
+          </span>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if doc.fragments|length > 1 %}
+    <div class="vhd-frags" role="group" aria-label="{{ t('viewer.fragment_jump_aria') }}">
+      <button
+        type="button"
+        class="frag-btn"
+        data-action="prev-fragment"
+        aria-label="{{ t('viewer.fragment_prev_aria') }}"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3.5 5.5 8 10 12.5"/>
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="frag-btn"
+        data-action="next-fragment"
+        aria-label="{{ t('viewer.fragment_next_aria') }}"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 3.5 10.5 8 6 12.5"/>
+        </svg>
+      </button>
+    </div>
+    {% endif %}
+  </header>
+
+  <div class="vwrap{% if not doc.outline %} no-toc{% endif %}">
+    {% if doc.outline %}
+    <aside class="toc" aria-label="{{ t('viewer.toc.aria') }}">
+      <div class="toc-title">{{ t("viewer.toc.title") }}</div>
+      <nav class="toc-list" id="viewer-toc-desktop">
+        {% for item in doc.outline %}
+        <button
+          type="button"
+          class="toc-item level-{{ item.level }}{% if loop.first %} on{% endif %}"
+          data-anchor="{{ item.anchor_id }}"
+          data-part="{{ item.part }}"
+          data-outline-idx="{{ item.index }}"
+        >{{ item.title }}</button>
+        {% endfor %}
+      </nav>
+    </aside>
+    {% endif %}
+
+    <div class="paper" id="viewer-paper">
+      <article class="doc{% if doc.file.format in ('xlsx', 'xls', 'csv') %} doc-wide{% endif %}" id="viewer-doc">
+        {% for p in range(doc.total_parts) %}
+        <div
+          class="doc-part-slot"
+          data-part="{{ p }}"
+          data-loaded="{{ 'true' if p == doc.initial_part else 'false' }}"
+        >{% if p == doc.initial_part %}{{ doc.initial_html | safe }}{% endif %}</div>
+        {% endfor %}
+      </article>
+    </div>
+  </div>
+
+  {% if doc.fragments or doc.outline %}
+  <div class="docbar" id="viewer-docbar">
+    <div class="docbar-frags">
+      {% if doc.fragments %}
+        {% if doc.fragments|length > 1 %}
+        <button
+          type="button"
+          class="frag-btn"
+          data-action="prev-fragment"
+          aria-label="{{ t('viewer.fragment_prev_aria') }}"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 3.5 5.5 8 10 12.5"/>
+          </svg>
+        </button>
+        {% endif %}
+        <button
+          type="button"
+          class="ctr-btn"
+          id="viewer-mobile-frag"
+          data-action="next-fragment"
+          aria-label="{{ t('viewer.fragment_jump_aria') }}"
+        >{{ t("viewer.fragment_of_cap").replace("{current}", "1").replace("{total}", doc.fragments|length|string) }}</button>
+        {% if doc.fragments|length > 1 %}
+        <button
+          type="button"
+          class="frag-btn"
+          data-action="next-fragment"
+          aria-label="{{ t('viewer.fragment_next_aria') }}"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3.5 10.5 8 6 12.5"/>
+          </svg>
+        </button>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    {% if doc.outline %}
+    <button type="button" class="btn-s" id="viewer-toc-open">{{ t("viewer.toc.open_btn") }}</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% if doc.outline %}
+<dialog id="viewer-toc-dialog" class="toc-dialog" closedby="any" aria-labelledby="toc-dialog-title">
+  <div class="toc-dialog-head">
+    <h1 id="toc-dialog-title" class="toc-dialog-title">{{ t("viewer.toc.title") }}</h1>
+    <button type="button" class="toc-dialog-close" id="viewer-toc-close" aria-label="{{ t('viewer.toc.close_aria') }}" autofocus>
+      <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 3l8 8M11 3l-8 8"/>
+      </svg>
+    </button>
+  </div>
+  <nav class="toc-dialog-list" id="viewer-toc-mobile" aria-label="{{ t('viewer.toc.aria') }}">
+    {% for item in doc.outline %}
+    <button
+      type="button"
+      class="toc-item level-{{ item.level }}{% if loop.first %} on{% endif %}"
+      data-anchor="{{ item.anchor_id }}"
+      data-part="{{ item.part }}"
+      data-outline-idx="{{ item.index }}"
+    >{{ item.title }}</button>
+    {% endfor %}
+  </nav>
+</dialog>
+{% endif %}
+
+<script id="viewer-state" type="application/json">{{ viewer_state | tojson }}</script>
+<script id="viewer-i18n" type="application/json">{{ viewer_i18n | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/viewer.js" defer></script>
+{% endblock %}

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/css/components.css">
   {% block head %}{% endblock %}
 </head>
-<body data-authenticated="{{ 'true' if is_authenticated else 'false' }}">
+<body data-authenticated="{{ 'true' if is_authenticated else 'false' }}"{% if body_class %} class="{{ body_class }}"{% endif %}>
   <header class="site-header">
     <a href="/" class="word">Paper<span>less</span></a>
 

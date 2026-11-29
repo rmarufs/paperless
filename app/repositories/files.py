@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, text, update
@@ -208,6 +209,29 @@ class FileRepository:
         )
         result = await session.execute(stmt)
         return len(result.all())
+
+    async def mark_opened(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        *,
+        opened_from: Literal["files", "chat"],
+    ) -> File | None:
+        stmt = (
+            update(File)
+            .where(
+                File.user_id == user_id,
+                File.id == file_id,
+            )
+            .values(
+                last_opened_at=func.now(),
+                last_opened_from=opened_from,
+            )
+            .returning(File)
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
 
     async def delete_by_id(
         self,

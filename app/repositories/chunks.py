@@ -26,6 +26,27 @@ class ChunkRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_by_ids_for_file(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        chunk_ids: Sequence[UUID],
+    ) -> list[Chunk]:
+        if not chunk_ids:
+            return []
+        stmt = (
+            select(Chunk)
+            .where(
+                Chunk.user_id == user_id,
+                Chunk.file_id == file_id,
+                Chunk.id.in_(list(chunk_ids)),
+            )
+            .order_by(Chunk.position.asc())
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
     async def replace_for_file(
         self,
         session: AsyncSession,

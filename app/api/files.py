@@ -8,9 +8,11 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthenticatedUser, current_user
+from app.core.i18n import resolve_lang
 from app.db.session import get_db_session
 from app.schemas.files import (
     FileAcceptedResponse,
+    FileContentPartResponse,
     FileItemResponse,
     FileListResponse,
     FileUpdateRequest,
@@ -22,6 +24,7 @@ from app.services.files import (
     FileServiceError,
 )
 from app.services.ingestion import MAX_FILE_SIZE_BYTES, IngestionErrorCode
+from app.services.viewer import ViewerNotFoundError, ViewerService
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
@@ -31,6 +34,10 @@ _MAX_TEXT_FIELD_BYTES = 4096
 
 def get_file_service() -> FileService:
     return FileService()
+
+
+def get_viewer_service() -> ViewerService:
+    return ViewerService()
 
 
 def get_file_processor(request: Request) -> FileProcessor:
@@ -259,6 +266,38 @@ async def get_file(
 ) -> FileItemResponse:
     file_row = await file_service.get_file(db_session, user.user_id, file_id)
     return FileItemResponse.model_validate(file_row)
+
+
+@router.get("/{file_id}/content", response_model=FileContentPartResponse)
+async def get_file_content_part(
+    file_id: UUID,
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    viewer_service: Annotated[ViewerService, Depends(get_viewer_service)],
+    part: Annotated[int, Query(ge=0)] = 0,
+    chunk: Annotated[list[str] | None, Query()] = None,
+) -> FileContentPartResponse:
+    lang = resolve_lang(request.cookies.get("lang"))
+    try:
+        rendered = await viewer_service.get_content_part(
+            db_session,
+            user.user_id,
+            file_id,
+            part_index=part,
+            raw_chunk_ids=chunk or (),
+            lang=lang,
+        )
+    except ViewerNotFoundError as exc:
+        raise FileServiceError(FileErrorCode.FILE_NOT_FOUND, 404) from exc
+
+    return FileContentPartResponse(
+        part=rendered.part,
+        total_parts=rendered.total_parts,
+        html=rendered.html,
+        page_from=rendered.page_from,
+        page_to=rendered.page_to,
+    )
 
 
 @router.patch("/{file_id}", response_model=FileItemResponse)

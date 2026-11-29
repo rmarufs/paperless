@@ -84,6 +84,10 @@ class File(Base):
             "replace_status IS NULL OR replace_status IN ('processing', 'error')",
             name="ck_files_replace_status",
         ),
+        CheckConstraint(
+            "last_opened_from IS NULL OR last_opened_from IN ('files', 'chat')",
+            name="ck_files_last_opened_from",
+        ),
         Index("ix_files_user_id", "user_id"),
         Index("ix_files_user_id_collection_id", "user_id", "collection_id"),
         Index(
@@ -119,6 +123,7 @@ class File(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    last_opened_from: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
