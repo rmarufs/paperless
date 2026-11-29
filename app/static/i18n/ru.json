@@ -93,5 +93,13 @@
   "ingestion.error.too_much_text": "Слишком много текста в файле. Максимум — 2 000 000 символов.",
   "ingestion.error.no_text": "В файле не найден текст. Похоже, это скан или пустой документ.",
   "ingestion.error.corrupted": "Не удалось прочитать файл. Возможно, он повреждён.",
-  "ingestion.error.parse_timeout": "Превышено время обработки файла. Попробуйте позже или сохраните файл в другом формате."
+  "ingestion.error.parse_timeout": "Превышено время обработки файла. Попробуйте позже или сохраните файл в другом формате.",
+  "ingestion.error.processing_interrupted": "Обработка файла была прервана из-за перезапуска сервера. Загрузите файл снова.",
+  "files.error.file_not_found": "Файл не найден.",
+  "files.error.collection_not_found": "Коллекция не найдена.",
+  "files.error.file_limit_exceeded": "Достигнут лимит в 100 файлов. Удалите ненужные файлы, чтобы загрузить новые.",
+  "files.error.replace_in_progress": "Файл уже обрабатывается. Дождитесь завершения перед повторной заменой.",
+  "files.error.file_missing": "Выберите файл для загрузки.",
+  "files.error.invalid_multipart": "Некорректный формат запроса загрузки файла.",
+  "files.error.invalid_collection_id": "Некорректный идентификатор коллекции."
 }

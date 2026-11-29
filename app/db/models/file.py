@@ -80,6 +80,10 @@ class File(Base):
             "status IN ('processing', 'ready', 'error')",
             name="ck_files_status",
         ),
+        CheckConstraint(
+            "replace_status IS NULL OR replace_status IN ('processing', 'error')",
+            name="ck_files_replace_status",
+        ),
         Index("ix_files_user_id", "user_id"),
         Index("ix_files_user_id_collection_id", "user_id", "collection_id"),
         Index(
@@ -109,6 +113,8 @@ class File(Base):
         server_default=text("'processing'"),
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replace_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replace_error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_opened_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

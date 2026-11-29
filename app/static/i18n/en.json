@@ -93,5 +93,13 @@
   "ingestion.error.too_much_text": "File contains too much text. Maximum allowed length is 2,000,000 characters.",
   "ingestion.error.no_text": "No text found in the file. It appears to be a scan or an empty document.",
   "ingestion.error.corrupted": "Could not read the file. It may be corrupted.",
-  "ingestion.error.parse_timeout": "File processing timed out. Please try again or save the file in another format."
+  "ingestion.error.parse_timeout": "File processing timed out. Please try again or save the file in another format.",
+  "ingestion.error.processing_interrupted": "File processing was interrupted due to a server restart. Please upload the file again.",
+  "files.error.file_not_found": "File not found.",
+  "files.error.collection_not_found": "Collection not found.",
+  "files.error.file_limit_exceeded": "You have reached the limit of 100 files. Delete unused files to upload new ones.",
+  "files.error.replace_in_progress": "File is already being processed. Please wait until it finishes before replacing again.",
+  "files.error.file_missing": "Please select a file to upload.",
+  "files.error.invalid_multipart": "Invalid file upload request format.",
+  "files.error.invalid_collection_id": "Invalid collection identifier."
 }

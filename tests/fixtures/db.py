@@ -133,7 +133,7 @@ def _build_app_with_db_url(
             yield session
 
     fake_auth = FakeAuthProvider()
-    application = create_app(auth_provider=fake_auth)
+    application = create_app(auth_provider=fake_auth, session_factory=session_maker)
     application.dependency_overrides[get_db_session] = _override_get_db_session
     return application, test_engine, fake_auth
 

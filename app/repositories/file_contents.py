@@ -1,0 +1,60 @@
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.file import FileContent
+
+
+class FileContentRepository:
+    async def get_by_file_id(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> FileContent | None:
+        stmt = select(FileContent).where(
+            FileContent.user_id == user_id,
+            FileContent.file_id == file_id,
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def upsert(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        *,
+        markdown: str,
+        outline: list[dict[str, Any]],
+    ) -> FileContent:
+        existing = await self.get_by_file_id(session, user_id, file_id)
+        if existing is not None:
+            existing.markdown = markdown
+            existing.outline = outline
+            await session.flush()
+            return existing
+
+        content = FileContent(
+            file_id=file_id,
+            user_id=user_id,
+            markdown=markdown,
+            outline=outline,
+        )
+        session.add(content)
+        await session.flush()
+        return content
+
+    async def delete_by_file_id(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> None:
+        stmt = delete(FileContent).where(
+            FileContent.user_id == user_id,
+            FileContent.file_id == file_id,
+        )
+        await session.execute(stmt)

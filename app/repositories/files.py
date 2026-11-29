@@ -1,0 +1,196 @@
+from uuid import UUID
+
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.file import File
+
+
+class FileRepository:
+    async def count_by_user(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> int:
+        stmt = select(func.count(File.id)).where(File.user_id == user_id)
+        result = await session.execute(stmt)
+        return int(result.scalar_one())
+
+    async def list_by_user(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        *,
+        collection_id: UUID | None = None,
+    ) -> list[File]:
+        stmt = select(File).where(File.user_id == user_id)
+        if collection_id is not None:
+            stmt = stmt.where(File.collection_id == collection_id)
+        stmt = stmt.order_by(File.created_at.desc(), File.id.desc())
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_by_id(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> File | None:
+        stmt = select(File).where(
+            File.user_id == user_id,
+            File.id == file_id,
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_for_update(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> File | None:
+        stmt = (
+            select(File)
+            .where(
+                File.user_id == user_id,
+                File.id == file_id,
+            )
+            .with_for_update()
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def create(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        *,
+        collection_id: UUID,
+        title: str,
+        fmt: str,
+        size_bytes: int,
+        status: str = "processing",
+    ) -> File:
+        file_row = File(
+            user_id=user_id,
+            collection_id=collection_id,
+            title=title,
+            format=fmt,
+            size_bytes=size_bytes,
+            status=status,
+            error_message=None,
+            replace_status=None,
+            replace_error_message=None,
+        )
+        session.add(file_row)
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def mark_ready(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> File | None:
+        file_row = await self.get_for_update(session, user_id, file_id)
+        if file_row is None:
+            return None
+        file_row.status = "ready"
+        file_row.error_message = None
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def mark_error(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        error_code: str,
+    ) -> File | None:
+        file_row = await self.get_for_update(session, user_id, file_id)
+        if file_row is None:
+            return None
+        file_row.status = "error"
+        file_row.error_message = error_code
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def mark_replace_processing(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> File | None:
+        file_row = await self.get_for_update(session, user_id, file_id)
+        if file_row is None:
+            return None
+        file_row.replace_status = "processing"
+        file_row.replace_error_message = None
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def mark_replace_ready(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        *,
+        title: str,
+        fmt: str,
+        size_bytes: int,
+    ) -> File | None:
+        file_row = await self.get_for_update(session, user_id, file_id)
+        if file_row is None:
+            return None
+        file_row.title = title
+        file_row.format = fmt
+        file_row.size_bytes = size_bytes
+        file_row.status = "ready"
+        file_row.error_message = None
+        file_row.replace_status = None
+        file_row.replace_error_message = None
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def mark_replace_error(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        error_code: str,
+    ) -> File | None:
+        file_row = await self.get_for_update(session, user_id, file_id)
+        if file_row is None:
+            return None
+        file_row.replace_status = "error"
+        file_row.replace_error_message = error_code
+        await session.flush()
+        await session.refresh(file_row)
+        return file_row
+
+    async def delete_by_id(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+    ) -> bool:
+        stmt = (
+            delete(File)
+            .where(
+                File.user_id == user_id,
+                File.id == file_id,
+            )
+            .returning(File.id)
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none() is not None
+
+    async def mark_interrupted_on_startup(self, session: AsyncSession) -> int:
+        """System-wide startup recovery via SECURITY DEFINER DB function."""
+        result = await session.execute(text("SELECT app.mark_interrupted_processing_files()"))
+        return int(result.scalar_one())

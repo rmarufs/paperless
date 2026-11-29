@@ -5,17 +5,21 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import router as auth_router
+from app.api.files import router as files_router
 from app.api.health import router as health_router
 from app.core.auth import get_active_settings
 from app.core.config import Settings, get_settings
 from app.core.cookies import CSRF_COOKIE_NAME, set_auth_cookies, set_csrf_cookie
 from app.core.csrf import generate_csrf_token, validate_csrf_request, verify_csrf_token
 from app.core.i18n import resolve_lang, t
-from app.db.session import engine
+from app.db.session import async_session_maker, engine
 from app.integrations.auth import AuthError, AuthErrorCode, AuthProvider, create_auth_provider
 from app.integrations.auth.types import AuthSession
+from app.services.files import AsyncFileProcessor, FileProcessor, FileServiceError
+from app.services.ingestion import IngestionError, IngestionErrorCode
 from app.web.pages import router as pages_router
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -30,25 +34,49 @@ _AUTH_ERROR_STATUS_MAP: dict[AuthErrorCode, int] = {
     AuthErrorCode.INVALID_TOKEN: status.HTTP_401_UNAUTHORIZED,
 }
 
+_INGESTION_ERROR_STATUS_MAP: dict[IngestionErrorCode, int] = {
+    IngestionErrorCode.FILE_TOO_LARGE: status.HTTP_413_CONTENT_TOO_LARGE,
+    IngestionErrorCode.UNSUPPORTED_FORMAT: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    IngestionErrorCode.CORRUPTED: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    IngestionErrorCode.NO_TEXT: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    IngestionErrorCode.TOO_MUCH_TEXT: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    IngestionErrorCode.PARSE_TIMEOUT: status.HTTP_408_REQUEST_TIMEOUT,
+}
+
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    yield
-    await engine.dispose()
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    processor: FileProcessor = application.state.file_processor
+    await processor.recover_interrupted_files()
+    await processor.start()
+    try:
+        yield
+    finally:
+        await processor.stop()
+        if getattr(application.state, "dispose_global_engine", True):
+            await engine.dispose()
 
 
 def create_app(
     app_settings: Settings | None = None,
     *,
     auth_provider: AuthProvider | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    file_processor: FileProcessor | None = None,
 ) -> FastAPI:
     resolved_settings = app_settings or get_settings()
+    resolved_session_factory = session_factory or async_session_maker
     application = FastAPI(
         title="Paperless",
         lifespan=lifespan,
     )
     application.state.custom_settings = app_settings
     application.state.auth_provider = auth_provider or create_auth_provider(resolved_settings)
+    application.state.session_factory = resolved_session_factory
+    application.state.file_processor = file_processor or AsyncFileProcessor(
+        resolved_session_factory
+    )
+    application.state.dispose_global_engine = session_factory is None
 
     @application.exception_handler(AuthError)
     async def handle_auth_error(request: Request, exc: AuthError) -> JSONResponse:
@@ -60,6 +88,38 @@ def create_app(
             content={
                 "code": str(exc.code),
                 "detail": t(message_key, lang),
+            },
+        )
+
+    @application.exception_handler(FileServiceError)
+    async def handle_file_service_error(
+        request: Request,
+        exc: FileServiceError,
+    ) -> JSONResponse:
+        lang = resolve_lang(request.cookies.get("lang"))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": str(exc.code),
+                "detail": t(exc.i18n_key, lang),
+            },
+        )
+
+    @application.exception_handler(IngestionError)
+    async def handle_ingestion_error(
+        request: Request,
+        exc: IngestionError,
+    ) -> JSONResponse:
+        lang = resolve_lang(request.cookies.get("lang"))
+        status_code = _INGESTION_ERROR_STATUS_MAP.get(
+            exc.code,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "code": str(exc.code),
+                "detail": exc.user_message(lang),
             },
         )
 
@@ -93,6 +153,7 @@ def create_app(
     application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(files_router)
     application.include_router(pages_router)
     return application
 

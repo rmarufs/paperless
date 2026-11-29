@@ -1,0 +1,290 @@
+from typing import Annotated
+from urllib.parse import unquote
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import MultipartParser, parse_options_header
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import AuthenticatedUser, current_user
+from app.db.session import get_db_session
+from app.schemas.files import FileAcceptedResponse, FileItemResponse, FileListResponse
+from app.services.files import (
+    FileErrorCode,
+    FileProcessor,
+    FileService,
+    FileServiceError,
+)
+from app.services.ingestion import MAX_FILE_SIZE_BYTES, IngestionErrorCode
+
+router = APIRouter(prefix="/api/files", tags=["files"])
+
+_MAX_MULTIPART_OVERHEAD_BYTES = 64 * 1024  # 64 KiB for boundaries, headers, small form fields
+_MAX_TEXT_FIELD_BYTES = 4096
+
+
+def get_file_service() -> FileService:
+    return FileService()
+
+
+def get_file_processor(request: Request) -> FileProcessor:
+    processor: FileProcessor | None = getattr(request.app.state, "file_processor", None)
+    if processor is None:
+        msg = "FileProcessor is not configured on application state"
+        raise RuntimeError(msg)
+    return processor
+
+
+def _decode_disposition_filename(params: dict[bytes, bytes]) -> str | None:
+    raw_ext = params.get(b"filename*")
+    if raw_ext:
+        decoded_ext = raw_ext.decode("latin-1", errors="ignore")
+        if "''" in decoded_ext:
+            charset, _, encoded_name = decoded_ext.partition("''")
+            try:
+                return unquote(encoded_name, encoding=charset or "utf-8")
+            except LookupError:
+                return unquote(encoded_name, encoding="utf-8")
+        return unquote(decoded_ext, encoding="utf-8")
+
+    raw_plain = params.get(b"filename")
+    if raw_plain is None:
+        return None
+    try:
+        return raw_plain.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw_plain.decode("latin-1", errors="replace")
+
+
+class _PayloadTooLargeError(Exception):
+    pass
+
+
+async def _read_single_file_multipart(request: Request) -> tuple[bytes, str, UUID | None]:
+    """Stream multipart/form-data in memory without touching disk and abort past 5 MB."""
+    content_length_raw = request.headers.get("content-length")
+    if content_length_raw is not None:
+        try:
+            content_length = int(content_length_raw)
+        except ValueError as exc:
+            raise FileServiceError(
+                FileErrorCode.INVALID_MULTIPART,
+                status.HTTP_400_BAD_REQUEST,
+                "Invalid Content-Length header",
+            ) from exc
+        if content_length > MAX_FILE_SIZE_BYTES + _MAX_MULTIPART_OVERHEAD_BYTES:
+            raise FileServiceError(
+                IngestionErrorCode.FILE_TOO_LARGE,
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"Content-Length {content_length} exceeds upload limit",
+            )
+
+    content_type_header = request.headers.get("content-type", "")
+    media_type, options = parse_options_header(content_type_header.encode("latin-1"))
+    boundary = options.get(b"boundary")
+    if media_type.lower() != b"multipart/form-data" or not boundary:
+        raise FileServiceError(
+            FileErrorCode.INVALID_MULTIPART,
+            status.HTTP_400_BAD_REQUEST,
+            "Expected multipart/form-data request with boundary",
+        )
+
+    file_bytes = bytearray()
+    filename: str | None = None
+    has_file = False
+    fields: dict[str, bytearray] = {}
+
+    cur_header_name = bytearray()
+    cur_header_value = bytearray()
+    cur_headers: dict[bytes, bytes] = {}
+    cur_is_file = False
+    cur_field_name: str | None = None
+
+    def on_part_begin() -> None:
+        nonlocal cur_headers, cur_is_file, cur_field_name
+        cur_headers = {}
+        cur_is_file = False
+        cur_field_name = None
+
+    def on_header_field(data: bytes, start: int, end: int) -> None:
+        cur_header_name.extend(data[start:end])
+
+    def on_header_value(data: bytes, start: int, end: int) -> None:
+        cur_header_value.extend(data[start:end])
+
+    def on_header_end() -> None:
+        cur_headers[bytes(cur_header_name).lower()] = bytes(cur_header_value)
+        cur_header_name.clear()
+        cur_header_value.clear()
+
+    def on_headers_finished() -> None:
+        nonlocal cur_is_file, cur_field_name, filename, has_file
+        disp_raw = cur_headers.get(b"content-disposition", b"")
+        _, disp_params = parse_options_header(disp_raw)
+        raw_name = disp_params.get(b"name", b"")
+        field_name = raw_name.decode("utf-8", errors="replace")
+        part_filename = _decode_disposition_filename(disp_params)
+        if part_filename is not None and not has_file:
+            cur_is_file = True
+            has_file = True
+            filename = part_filename
+        elif part_filename is None and field_name:
+            cur_field_name = field_name
+            fields.setdefault(field_name, bytearray())
+
+    def on_part_data(data: bytes, start: int, end: int) -> None:
+        if cur_is_file:
+            file_bytes.extend(data[start:end])
+            if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+                raise _PayloadTooLargeError
+        elif cur_field_name is not None:
+            buf = fields[cur_field_name]
+            buf.extend(data[start:end])
+            if len(buf) > _MAX_TEXT_FIELD_BYTES:
+                raise _PayloadTooLargeError
+
+    parser = MultipartParser(
+        boundary,
+        callbacks={
+            "on_part_begin": on_part_begin,
+            "on_header_field": on_header_field,
+            "on_header_value": on_header_value,
+            "on_header_end": on_header_end,
+            "on_headers_finished": on_headers_finished,
+            "on_part_data": on_part_data,
+        },
+    )
+
+    total_streamed = 0
+    max_total_stream = MAX_FILE_SIZE_BYTES + _MAX_MULTIPART_OVERHEAD_BYTES
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total_streamed += len(chunk)
+            if total_streamed > max_total_stream:
+                raise _PayloadTooLargeError
+            parser.write(chunk)
+        parser.finalize()
+    except _PayloadTooLargeError as exc:
+        raise FileServiceError(
+            IngestionErrorCode.FILE_TOO_LARGE,
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            "Uploaded file exceeds 5 MB limit",
+        ) from exc
+    except MultipartParseError as exc:
+        raise FileServiceError(
+            FileErrorCode.INVALID_MULTIPART,
+            status.HTTP_400_BAD_REQUEST,
+            f"Malformed multipart payload: {exc}",
+        ) from exc
+
+    if not has_file or filename is None:
+        raise FileServiceError(
+            FileErrorCode.FILE_MISSING,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "No file part found in multipart upload",
+        )
+
+    collection_id: UUID | None = None
+    raw_collection = fields.get("collection_id")
+    if raw_collection is not None:
+        raw_str = raw_collection.decode("utf-8", errors="replace").strip()
+        if raw_str:
+            try:
+                collection_id = UUID(raw_str)
+            except ValueError as exc:
+                raise FileServiceError(
+                    FileErrorCode.INVALID_COLLECTION_ID,
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "Invalid collection_id UUID",
+                ) from exc
+
+    return bytes(file_bytes), filename, collection_id
+
+
+@router.post("", response_model=FileAcceptedResponse, status_code=status.HTTP_202_ACCEPTED)
+async def upload_file(
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+    processor: Annotated[FileProcessor, Depends(get_file_processor)],
+) -> FileAcceptedResponse:
+    data, filename, collection_id = await _read_single_file_multipart(request)
+    file_row = await file_service.upload_file(
+        db_session,
+        user.user_id,
+        data=data,
+        filename=filename,
+        collection_id=collection_id,
+        processor=processor,
+    )
+    return FileAcceptedResponse.model_validate(file_row)
+
+
+@router.get("", response_model=FileListResponse)
+async def list_files(
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+    collection_id: Annotated[UUID | None, Query()] = None,
+) -> FileListResponse:
+    items, used, limit = await file_service.list_files(
+        db_session,
+        user.user_id,
+        collection_id=collection_id,
+    )
+    return FileListResponse(
+        items=[FileItemResponse.model_validate(item) for item in items],
+        used=used,
+        limit=limit,
+    )
+
+
+@router.get("/{file_id}", response_model=FileItemResponse)
+async def get_file(
+    file_id: UUID,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+) -> FileItemResponse:
+    file_row = await file_service.get_file(db_session, user.user_id, file_id)
+    return FileItemResponse.model_validate(file_row)
+
+
+@router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_file(
+    file_id: UUID,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+) -> Response:
+    await file_service.delete_file(db_session, user.user_id, file_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{file_id}/replace",
+    response_model=FileAcceptedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def replace_file(
+    file_id: UUID,
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+    processor: Annotated[FileProcessor, Depends(get_file_processor)],
+) -> FileAcceptedResponse:
+    data, filename, _ = await _read_single_file_multipart(request)
+    file_row = await file_service.replace_file(
+        db_session,
+        user.user_id,
+        file_id,
+        data=data,
+        filename=filename,
+        processor=processor,
+    )
+    return FileAcceptedResponse.model_validate(file_row)

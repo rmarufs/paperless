@@ -9,6 +9,19 @@ DEFAULT_COLLECTION_NAME = "Личное"
 
 
 class CollectionRepository:
+    async def get_by_id(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        collection_id: UUID,
+    ) -> Collection | None:
+        stmt = select(Collection).where(
+            Collection.user_id == user_id,
+            Collection.id == collection_id,
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_default(
         self,
         session: AsyncSession,
