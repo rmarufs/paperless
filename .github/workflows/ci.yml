@@ -42,6 +42,9 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y antiword
+
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 

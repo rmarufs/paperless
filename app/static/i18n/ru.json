@@ -87,5 +87,11 @@
   "auth.message.logged_out": "Вы вышли из аккаунта.",
   "auth.message.refreshed": "Сессия обновлена.",
   "auth.message.password_reset_sent": "Если такой адрес есть, мы отправили ссылку. Проверьте папку «Спам».",
-  "auth.message.password_updated": "Пароль успешно обновлён."
+  "auth.message.password_updated": "Пароль успешно обновлён.",
+  "ingestion.error.unsupported_format": "Неподдерживаемый формат файла. Поддерживаются PDF, DOC, DOCX, TXT, XLS, XLSX и CSV.",
+  "ingestion.error.file_too_large": "Файл слишком большой. Максимальный размер — 5 МБ.",
+  "ingestion.error.too_much_text": "Слишком много текста в файле. Максимум — 2 000 000 символов.",
+  "ingestion.error.no_text": "В файле не найден текст. Похоже, это скан или пустой документ.",
+  "ingestion.error.corrupted": "Не удалось прочитать файл. Возможно, он повреждён.",
+  "ingestion.error.parse_timeout": "Превышено время обработки файла. Попробуйте позже или сохраните файл в другом формате."
 }

@@ -87,5 +87,11 @@
   "auth.message.logged_out": "You have been signed out.",
   "auth.message.refreshed": "Session refreshed.",
   "auth.message.password_reset_sent": "If this address exists, we sent a reset link. Please check your Spam folder.",
-  "auth.message.password_updated": "Password updated successfully."
+  "auth.message.password_updated": "Password updated successfully.",
+  "ingestion.error.unsupported_format": "Unsupported file format. Supported formats are PDF, DOC, DOCX, TXT, XLS, XLSX, and CSV.",
+  "ingestion.error.file_too_large": "File is too large. Maximum allowed size is 5 MB.",
+  "ingestion.error.too_much_text": "File contains too much text. Maximum allowed length is 2,000,000 characters.",
+  "ingestion.error.no_text": "No text found in the file. It appears to be a scan or an empty document.",
+  "ingestion.error.corrupted": "Could not read the file. It may be corrupted.",
+  "ingestion.error.parse_timeout": "File processing timed out. Please try again or save the file in another format."
 }

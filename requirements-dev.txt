@@ -10,5 +10,8 @@ pytest-playwright==0.10.0
 ruff==0.17.6
 mypy==2.4.1
 
+types-openpyxl==3.1.5.20261122
+types-xlrd==2.0.0.20261122
+
 # Проверка зависимостей на уязвимости
 pip-audit==2.10.1
