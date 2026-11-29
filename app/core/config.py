@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     LLM_MODELS: str = DEFAULT_LLM_MODELS
     LLM_TIMEOUT_SECONDS: float = 60.0
     CHAT_DAILY_LIMIT: int = 30
+    MAX_FILE_SIZE_BYTES: int = 9 * 1024 * 1024
     APP_BASE_URL: str = "http://localhost:8000"
     SECRET_KEY: str = _DEFAULT_DEV_SECRET_KEY
 

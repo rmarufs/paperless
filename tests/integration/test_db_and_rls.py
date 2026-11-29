@@ -592,7 +592,20 @@ async def test_constraints_and_default_collection_uniqueness(
         async with user_db_session(user_id, app_session_maker) as session:
             session.add(Collection(user_id=user_id, name="Личное", is_default=False))
 
-    # File larger than 5 MB (5_242_880 bytes) is rejected
+    # File of exact 9 MB (9_437_184 bytes) is accepted
+    async with user_db_session(user_id, app_session_maker) as session:
+        session.add(
+            File(
+                user_id=user_id,
+                collection_id=col_id,
+                title="Exact9MB.pdf",
+                format="pdf",
+                size_bytes=9_437_184,
+                status="ready",
+            )
+        )
+
+    # File larger than 9 MB (9_437_185 bytes) is rejected
     with pytest.raises(IntegrityError):
         async with user_db_session(user_id, app_session_maker) as session:
             session.add(
@@ -601,7 +614,7 @@ async def test_constraints_and_default_collection_uniqueness(
                     collection_id=col_id,
                     title="TooBig.pdf",
                     format="pdf",
-                    size_bytes=5_242_881,
+                    size_bytes=9_437_185,
                     status="ready",
                 )
             )

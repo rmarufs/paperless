@@ -76,7 +76,7 @@ def test_files_page_full_workflow_desktop_and_mobile(
     scan_file = FILES_DIR / "sample_scan.pdf"
     docx_file = FILES_DIR / "sample_doc.docx"
     oversized_file = tmp_path / "too_large.txt"
-    oversized_file.write_bytes(b"a" * (5 * 1024 * 1024 + 1024))
+    oversized_file.write_bytes(b"a" * (9 * 1024 * 1024 + 1))
 
     def _scenario(page: Page) -> None:
         page.set_viewport_size({"width": width, "height": height})
@@ -115,10 +115,12 @@ def test_files_page_full_workflow_desktop_and_mobile(
         row_scan.locator(".fn").click()
         assert page.url.endswith("/files")
 
-        # 3. Oversized file (> 5 MB) -> clear rejection message, counter unchanged
+        # 3. Oversized file (> 9 MB) -> clear rejection message, counter unchanged
+        if width < 900:
+            assert "9 МБ" in page.locator(".upl .hint").inner_text()
         page.locator("#files-upload-input").set_input_files(str(oversized_file))
         page.locator("#files-alert").wait_for(state="visible")
-        assert "5 МБ" in page.locator("#files-alert-text").inner_text()
+        assert "9 МБ" in page.locator("#files-alert-text").inner_text()
         assert "2 из 100 файлов" in page.locator("#files-counter").inner_text()
 
         # 4. Search by title with typo -> finds "Договор поставки №45.txt"

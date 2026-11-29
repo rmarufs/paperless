@@ -200,8 +200,8 @@ async def test_upload_rejections_size_spoof_limit_csrf_and_auth(test_app: FastAP
             )
             assert no_csrf_resp.status_code == 403
 
-            # 3. File > 5 MB via Content-Length fast reject -> 413 without creating a row
-            oversized = b"x" * (MAX_FILE_SIZE_BYTES + 1024 * 100)
+            # 3. File > 9 MB (9 MB + 1 byte) via Content-Length fast reject -> 413 without row
+            oversized = b"x" * (MAX_FILE_SIZE_BYTES + 1)
             too_big_resp = await client.post(
                 "/api/files",
                 headers=csrf_headers,
@@ -210,7 +210,7 @@ async def test_upload_rejections_size_spoof_limit_csrf_and_auth(test_app: FastAP
             assert too_big_resp.status_code == 413
             assert too_big_resp.json()["code"] == "file_too_large"
 
-            # 4. File > 5 MB streamed without Content-Length (chunked) stops early -> 413
+            # 4. File > 9 MB streamed without Content-Length (chunked) stops early -> 413
             boundary = "----PaperlessBoundary123"
             chunks_sent = 0
 
@@ -222,7 +222,7 @@ async def test_upload_rejections_size_spoof_limit_csrf_and_auth(test_app: FastAP
                     f"Content-Type: text/plain\r\n\r\n"
                 ).encode()
                 block = b"a" * (256 * 1024)
-                for _ in range(40):  # 10 MB total if read completely
+                for _ in range(56):  # 14 MB total if read completely
                     chunks_sent += 1
                     yield block
                 yield f"\r\n--{boundary}--\r\n".encode()
@@ -237,7 +237,7 @@ async def test_upload_rejections_size_spoof_limit_csrf_and_auth(test_app: FastAP
             )
             assert stream_resp.status_code == 413
             assert stream_resp.json()["code"] == "file_too_large"
-            assert chunks_sent < 30  # Stopped early instead of reading full 10 MB stream
+            assert chunks_sent < 45  # Stopped early instead of reading full 14 MB stream
 
             # 5. Format spoofing (PDF renamed to .docx) -> 422 without creating a row
             spoof_resp = await client.post(
@@ -789,3 +789,51 @@ async def test_multipart_upload_and_replace_without_csrf_return_403_and_leave_db
             assert file_after["status"] == "ready"
             assert file_after["replace_status"] is None
             assert (await client.get("/api/files")).json()["used"] == 1
+
+
+async def test_upload_exact_9mb_file_is_accepted_and_9mb_plus_1_byte_is_rejected(
+    test_app: FastAPI,
+) -> None:
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    processor: AsyncFileProcessor = test_app.state.file_processor
+    base_pdf = (FILES_DIR / "sample_3pages_with_image.pdf").read_bytes()
+    assert len(base_pdf) < MAX_FILE_SIZE_BYTES
+
+    # Pad PDF with a valid trailing PDF comment to exact 9 MB (9 437 184 bytes)
+    pad_len = MAX_FILE_SIZE_BYTES - len(base_pdf)
+    exact_9mb_pdf = base_pdf + b"%" + (b"0" * (pad_len - 1))
+    assert len(exact_9mb_pdf) == 9_437_184
+
+    over_9mb_pdf = exact_9mb_pdf + b"0"
+    assert len(over_9mb_pdf) == 9_437_185
+
+    async with test_app.router.lifespan_context(test_app):
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            _, csrf_headers = await _login_seeded_user(client, fake_auth, "exact9mb@example.com")
+
+            # 9 MB + 1 byte -> 413
+            rej = await client.post(
+                "/api/files",
+                headers=csrf_headers,
+                files={"file": ("over9mb.pdf", over_9mb_pdf, "application/pdf")},
+            )
+            assert rej.status_code == 413
+            assert rej.json()["code"] == "file_too_large"
+
+            # Exact 9 MB -> 202 accepted, stored with size_bytes=9_437_184, parses to ready
+            ok = await client.post(
+                "/api/files",
+                headers=csrf_headers,
+                files={"file": ("exact9mb.pdf", exact_9mb_pdf, "application/pdf")},
+            )
+            assert ok.status_code == 202
+            file_id = ok.json()["id"]
+            assert ok.json()["size_bytes"] == 9_437_184
+
+            async with asyncio.timeout(15.0):
+                await processor.wait_idle()
+
+            after = (await client.get(f"/api/files/{file_id}")).json()
+            assert after["status"] == "ready"
+            assert after["size_bytes"] == 9_437_184

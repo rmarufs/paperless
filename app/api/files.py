@@ -7,7 +7,7 @@ from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import AuthenticatedUser, current_user
+from app.core.auth import AuthenticatedUser, current_user, get_active_settings
 from app.core.i18n import resolve_lang
 from app.db.session import get_db_session
 from app.schemas.files import (
@@ -23,7 +23,7 @@ from app.services.files import (
     FileService,
     FileServiceError,
 )
-from app.services.ingestion import MAX_FILE_SIZE_BYTES, IngestionErrorCode
+from app.services.ingestion import IngestionErrorCode
 from app.services.viewer import ViewerNotFoundError, ViewerService
 
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -74,7 +74,8 @@ class _PayloadTooLargeError(Exception):
 
 
 async def _read_single_file_multipart(request: Request) -> tuple[bytes, str, UUID | None]:
-    """Stream multipart/form-data in memory without touching disk and abort past 5 MB."""
+    """Stream multipart/form-data in memory without touching disk and abort past size limit."""
+    max_file_size_bytes = get_active_settings(request).MAX_FILE_SIZE_BYTES
     content_length_raw = request.headers.get("content-length")
     if content_length_raw is not None:
         try:
@@ -85,7 +86,7 @@ async def _read_single_file_multipart(request: Request) -> tuple[bytes, str, UUI
                 status.HTTP_400_BAD_REQUEST,
                 "Invalid Content-Length header",
             ) from exc
-        if content_length > MAX_FILE_SIZE_BYTES + _MAX_MULTIPART_OVERHEAD_BYTES:
+        if content_length > max_file_size_bytes + _MAX_MULTIPART_OVERHEAD_BYTES:
             raise FileServiceError(
                 IngestionErrorCode.FILE_TOO_LARGE,
                 status.HTTP_413_CONTENT_TOO_LARGE,
@@ -148,7 +149,7 @@ async def _read_single_file_multipart(request: Request) -> tuple[bytes, str, UUI
     def on_part_data(data: bytes, start: int, end: int) -> None:
         if cur_is_file:
             file_bytes.extend(data[start:end])
-            if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+            if len(file_bytes) > max_file_size_bytes:
                 raise _PayloadTooLargeError
         elif cur_field_name is not None:
             buf = fields[cur_field_name]
@@ -169,7 +170,7 @@ async def _read_single_file_multipart(request: Request) -> tuple[bytes, str, UUI
     )
 
     total_streamed = 0
-    max_total_stream = MAX_FILE_SIZE_BYTES + _MAX_MULTIPART_OVERHEAD_BYTES
+    max_total_stream = max_file_size_bytes + _MAX_MULTIPART_OVERHEAD_BYTES
     try:
         async for chunk in request.stream():
             if not chunk:
@@ -183,7 +184,7 @@ async def _read_single_file_multipart(request: Request) -> tuple[bytes, str, UUI
         raise FileServiceError(
             IngestionErrorCode.FILE_TOO_LARGE,
             status.HTTP_413_CONTENT_TOO_LARGE,
-            "Uploaded file exceeds 5 MB limit",
+            "Uploaded file exceeds size limit",
         ) from exc
     except MultipartParseError as exc:
         raise FileServiceError(

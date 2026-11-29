@@ -1,7 +1,6 @@
 (function () {
   "use strict";
 
-  var MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
   var POLL_INTERVAL_MS = 2000;
   var SEARCH_DEBOUNCE_MS = 300;
   var ALLOWED_EXTS = {
@@ -17,6 +16,11 @@
   var pageEl = document.getElementById("files-page");
   if (!pageEl) {
     return;
+  }
+
+  var MAX_FILE_SIZE_BYTES = Number(pageEl.getAttribute("data-max-file-size"));
+  if (!Number.isFinite(MAX_FILE_SIZE_BYTES) || MAX_FILE_SIZE_BYTES <= 0) {
+    MAX_FILE_SIZE_BYTES = 9437184;
   }
 
   var i18nEl = document.getElementById("files-i18n");

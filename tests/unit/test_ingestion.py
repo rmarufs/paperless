@@ -156,7 +156,7 @@ def test_corrupted_pdf_and_broken_zip_rejected() -> None:
     ],
 )
 def test_zip_bomb_rejected(filename: str, required_part: str) -> None:
-    # 102 MB of zeros compresses to ~100 KB (well under 5 MB file limit)
+    # 102 MB of zeros compresses to ~100 KB (well under 9 MB file limit)
     # but exceeds the 100 MB uncompressed ZIP-bomb guard.
     chunk_1mb = b"\x00" * (1024 * 1024)
     buf = io.BytesIO()
@@ -314,7 +314,7 @@ def test_parse_txt_utf8_and_cp1251() -> None:
 
 
 def test_too_much_text_rejected() -> None:
-    # 2,000,100 ASCII bytes is < 5 MB file limit, but exceeds 2,000,000 chars Markdown limit.
+    # 2,000,100 ASCII bytes is < 9 MB file limit, but exceeds 2,000,000 chars Markdown limit.
     huge_txt = ("word " * ((MAX_MARKDOWN_CHARS // 5) + 50)).encode("utf-8")
     assert len(huge_txt) < MAX_FILE_SIZE_BYTES
 

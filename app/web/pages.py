@@ -118,11 +118,15 @@ async def files_page(
     if user is None:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     lang = resolve_lang(request.cookies.get("lang"))
+    active_settings = get_active_settings(request)
     context = _build_page_context(
         request,
         active_section="files",
         is_authenticated=True,
-        extra={"files_i18n": _files_page_translations(lang)},
+        extra={
+            "files_i18n": _files_page_translations(lang),
+            "max_file_size_bytes": active_settings.MAX_FILE_SIZE_BYTES,
+        },
     )
     return templates.TemplateResponse(request=request, name="files.html", context=context)
 

@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.config import settings
 from app.db.models.base import APP_SCHEMA, Base
 
 
@@ -73,7 +74,7 @@ class File(Base):
             name="ck_files_format",
         ),
         CheckConstraint(
-            "size_bytes >= 1 AND size_bytes <= 5242880",
+            f"size_bytes >= 1 AND size_bytes <= {settings.MAX_FILE_SIZE_BYTES}",
             name="ck_files_size_bytes",
         ),
         CheckConstraint(
