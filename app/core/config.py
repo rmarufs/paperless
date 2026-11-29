@@ -16,8 +16,10 @@ class Settings(BaseSettings):
     )
 
     ENV: EnvType = "development"
-    DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless"
-    TEST_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless_test"
+    DATABASE_URL: str = "postgresql+asyncpg://paperless_app@localhost:5432/paperless"
+    MIGRATION_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless"
+    TEST_DATABASE_URL: str = "postgresql+asyncpg://paperless_app@localhost:5432/paperless_test"
+    TEST_MIGRATION_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless_test"
     AUTH_PROVIDER: AuthProviderType = "supabase"
     LLM_PROVIDER: LlmProviderType = "openrouter"
 

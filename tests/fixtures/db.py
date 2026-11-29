@@ -3,12 +3,16 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Literal
 
 import pytest
 import uvicorn
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, Playwright, sync_playwright
-from sqlalchemy import pool
+from sqlalchemy import event, pool, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -22,16 +26,100 @@ from app.main import create_app
 
 type PlaywrightRunner = Callable[[Callable[[Page], None]], None]
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-def _build_app_with_db_url(
+
+def run_alembic_command(
+    action: Literal["upgrade", "downgrade"],
+    revision: str = "head",
+) -> None:
+    previous_migration_url = settings.MIGRATION_DATABASE_URL
+    settings.MIGRATION_DATABASE_URL = settings.TEST_MIGRATION_DATABASE_URL
+    try:
+        alembic_cfg = Config(str(_PROJECT_ROOT / "alembic.ini"))
+        alembic_cfg.set_main_option("script_location", str(_PROJECT_ROOT / "migrations"))
+        if action == "upgrade":
+            command.upgrade(alembic_cfg, revision)
+        else:
+            command.downgrade(alembic_cfg, revision)
+    finally:
+        settings.MIGRATION_DATABASE_URL = previous_migration_url
+
+
+@pytest.fixture(scope="session")
+def migrated_test_db() -> Iterator[None]:
+    run_alembic_command("upgrade", "head")
+    yield
+
+
+def _create_app_role_engine(
     database_url: str,
     connect_timeout: float | None = None,
-) -> tuple[FastAPI, AsyncEngine]:
+) -> AsyncEngine:
     connect_args = {"timeout": connect_timeout} if connect_timeout is not None else {}
     test_engine = create_async_engine(
         database_url,
         poolclass=pool.NullPool,
         connect_args=connect_args,
+    )
+
+    @event.listens_for(test_engine.sync_engine, "connect")
+    def _set_role_on_connect(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("SET ROLE paperless_app")
+        cursor.close()
+
+    return test_engine
+
+
+async def _truncate_all_app_tables(owner_url: str) -> None:
+    owner_engine = create_async_engine(owner_url, poolclass=pool.NullPool)
+    try:
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "TRUNCATE TABLE "
+                    "app.message_citations, "
+                    "app.messages, "
+                    "app.chats, "
+                    "app.chunks, "
+                    "app.file_contents, "
+                    "app.files, "
+                    "app.collections, "
+                    "app.profiles "
+                    "CASCADE"
+                )
+            )
+    finally:
+        await owner_engine.dispose()
+
+
+@pytest.fixture
+async def app_session_maker(
+    migrated_test_db: None,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    _ = migrated_test_db
+    await _truncate_all_app_tables(settings.TEST_MIGRATION_DATABASE_URL)
+    test_engine = _create_app_role_engine(settings.TEST_MIGRATION_DATABASE_URL)
+    session_maker = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    try:
+        yield session_maker
+    finally:
+        await test_engine.dispose()
+        await _truncate_all_app_tables(settings.TEST_MIGRATION_DATABASE_URL)
+
+
+def _build_app_with_db_url(
+    database_url: str,
+    connect_timeout: float | None = None,
+) -> tuple[FastAPI, AsyncEngine]:
+    test_engine = _create_app_role_engine(
+        database_url,
+        connect_timeout=connect_timeout,
     )
     session_maker = async_sessionmaker(
         bind=test_engine,
@@ -49,8 +137,9 @@ def _build_app_with_db_url(
 
 
 @pytest.fixture
-async def test_app() -> AsyncIterator[FastAPI]:
-    application, test_engine = _build_app_with_db_url(settings.TEST_DATABASE_URL)
+async def test_app(migrated_test_db: None) -> AsyncIterator[FastAPI]:
+    _ = migrated_test_db
+    application, test_engine = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
     yield application
     await test_engine.dispose()
 
@@ -73,9 +162,10 @@ def _get_free_port() -> int:
 
 
 @pytest.fixture(scope="session")
-def live_server_url() -> Iterator[str]:
+def live_server_url(migrated_test_db: None) -> Iterator[str]:
+    _ = migrated_test_db
     port = _get_free_port()
-    application, _ = _build_app_with_db_url(settings.TEST_DATABASE_URL)
+    application, _ = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
     config = uvicorn.Config(
         application,
         host="127.0.0.1",

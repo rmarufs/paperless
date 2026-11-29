@@ -4,6 +4,8 @@ from app.db.session import (
     create_session_maker,
     engine,
     get_db_session,
+    get_user_db_session,
+    user_db_session,
 )
 
 __all__ = [
@@ -12,4 +14,6 @@ __all__ = [
     "create_session_maker",
     "engine",
     "get_db_session",
+    "get_user_db_session",
+    "user_db_session",
 ]

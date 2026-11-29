@@ -1,5 +1,8 @@
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -28,4 +31,23 @@ async_session_maker: async_sessionmaker[AsyncSession] = create_session_maker(eng
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:
     async with async_session_maker() as session:
+        yield session
+
+
+@asynccontextmanager
+async def user_db_session(
+    user_id: UUID,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> AsyncIterator[AsyncSession]:
+    factory = session_factory or async_session_maker
+    async with factory() as session, session.begin():
+        await session.execute(
+            text("SELECT set_config('app.user_id', :user_id, true)"),
+            {"user_id": str(user_id)},
+        )
+        yield session
+
+
+async def get_user_db_session(user_id: UUID) -> AsyncIterator[AsyncSession]:
+    async with user_db_session(user_id) as session:
         yield session
