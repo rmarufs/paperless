@@ -8,6 +8,12 @@ AuthProviderType = Literal["supabase", "fake"]
 LlmProviderType = Literal["openrouter", "fake"]
 
 _DEFAULT_DEV_SECRET_KEY = "dev-insecure-csrf-secret-key"
+DEFAULT_LLM_MODELS = (
+    "google/gemma-4-31b-it:free,"
+    "baidu/ernie-5.5-flash-preview:free,"
+    "nvidia/nemotron-3-ultra-550b-a55b:free,"
+    "google/gemma-4-26b-a4b-it:free"
+)
 
 
 class Settings(BaseSettings):
@@ -28,8 +34,17 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = "https://example.supabase.co"
     SUPABASE_ANON_KEY: str = "public-anon-key-placeholder"
     FAKE_AUTH_STORE_PATH: str = ""
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    LLM_MODELS: str = DEFAULT_LLM_MODELS
+    LLM_TIMEOUT_SECONDS: float = 60.0
+    CHAT_DAILY_LIMIT: int = 30
     APP_BASE_URL: str = "http://localhost:8000"
     SECRET_KEY: str = _DEFAULT_DEV_SECRET_KEY
+
+    @property
+    def llm_model_list(self) -> list[str]:
+        return [item.strip() for item in self.LLM_MODELS.split(",") if item.strip()]
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> Settings:

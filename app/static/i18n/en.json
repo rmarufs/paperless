@@ -190,5 +190,16 @@
   "viewer.loading_part": "Loading...",
   "viewer.not_found.title": "File not found",
   "viewer.not_found.body": "The file may have been deleted or the link is invalid.",
-  "viewer.not_found.back_to_files": "Back to files"
+  "viewer.not_found.back_to_files": "Back to files",
+  "chat.free_tier_note": "Free tier: answers are powered by free models, delays are possible",
+  "chat.not_in_files": "This is not in your files.",
+  "chat.status.searching": "Searching: {query}",
+  "chat.status.searched_files": "Searched your files",
+  "chat.error.models_overloaded": "Free models are currently overloaded, please try again in a minute",
+  "chat.error.stream_interrupted": "The response was interrupted. Please try sending your question again.",
+  "chat.error.daily_limit_exceeded": "Daily limit reached, please come back tomorrow",
+  "chat.error.chat_in_progress": "Please wait for the current response to finish.",
+  "chat.error.chat_not_found": "Chat not found.",
+  "chat.error.message_invalid": "Enter a question between 1 and 2000 characters.",
+  "chat.error.unavailable": "Chat service is temporarily unavailable. Please try again later."
 }

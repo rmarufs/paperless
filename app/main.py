@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import router as auth_router
+from app.api.chats import router as chats_router
 from app.api.collections import router as collections_router
 from app.api.files import router as files_router
 from app.api.health import router as health_router
@@ -19,6 +20,8 @@ from app.core.i18n import resolve_lang, t
 from app.db.session import async_session_maker, engine
 from app.integrations.auth import AuthError, AuthErrorCode, AuthProvider, create_auth_provider
 from app.integrations.auth.types import AuthSession
+from app.integrations.llm import LLMProvider, create_llm_provider
+from app.services.chat import ChatConcurrencyGuard, ChatServiceError
 from app.services.collections import CollectionServiceError
 from app.services.files import AsyncFileProcessor, FileProcessor, FileServiceError
 from app.services.ingestion import IngestionError, IngestionErrorCode
@@ -63,6 +66,7 @@ def create_app(
     app_settings: Settings | None = None,
     *,
     auth_provider: AuthProvider | None = None,
+    llm_provider: LLMProvider | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     file_processor: FileProcessor | None = None,
 ) -> FastAPI:
@@ -74,6 +78,8 @@ def create_app(
     )
     application.state.custom_settings = app_settings
     application.state.auth_provider = auth_provider or create_auth_provider(resolved_settings)
+    application.state.llm_provider = llm_provider or create_llm_provider(resolved_settings)
+    application.state.chat_guard = ChatConcurrencyGuard()
     application.state.session_factory = resolved_session_factory
     application.state.file_processor = file_processor or AsyncFileProcessor(
         resolved_session_factory
@@ -90,6 +96,20 @@ def create_app(
             content={
                 "code": str(exc.code),
                 "detail": t(message_key, lang),
+            },
+        )
+
+    @application.exception_handler(ChatServiceError)
+    async def handle_chat_service_error(
+        request: Request,
+        exc: ChatServiceError,
+    ) -> JSONResponse:
+        lang = resolve_lang(request.cookies.get("lang"))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": str(exc.code),
+                "detail": t(exc.i18n_key, lang),
             },
         )
 
@@ -171,6 +191,7 @@ def create_app(
     application.include_router(auth_router)
     application.include_router(collections_router)
     application.include_router(files_router)
+    application.include_router(chats_router)
     application.include_router(pages_router)
     return application
 

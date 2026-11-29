@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import (
 from app.core.config import settings
 from app.db.session import get_db_session
 from app.integrations.auth.fake import FakeAuthProvider
+from app.integrations.llm.fake import FakeLLMProvider
 from app.main import create_app
 
 type PlaywrightRunner = Callable[[Callable[[Page], None]], None]
@@ -80,6 +81,7 @@ async def _truncate_all_app_tables(owner_url: str) -> None:
             await conn.execute(
                 text(
                     "TRUNCATE TABLE "
+                    "app.llm_usage, "
                     "app.message_citations, "
                     "app.messages, "
                     "app.chats, "
@@ -133,7 +135,12 @@ def _build_app_with_db_url(
             yield session
 
     fake_auth = FakeAuthProvider()
-    application = create_app(auth_provider=fake_auth, session_factory=session_maker)
+    fake_llm = FakeLLMProvider()
+    application = create_app(
+        auth_provider=fake_auth,
+        llm_provider=fake_llm,
+        session_factory=session_maker,
+    )
     application.dependency_overrides[get_db_session] = _override_get_db_session
     return application, test_engine, fake_auth
 

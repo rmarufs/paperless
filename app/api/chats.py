@@ -1,0 +1,194 @@
+from typing import Annotated, Literal, cast
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.auth import AuthenticatedUser, current_user, get_active_settings
+from app.core.i18n import resolve_lang
+from app.db.session import get_db_session
+from app.integrations.llm import LLMProvider
+from app.schemas.chats import (
+    ChatDetailResponse,
+    ChatListItemResponse,
+    ChatListResponse,
+    ChatMessageSendRequest,
+    ChatQuotaResponse,
+    CitationResponse,
+    MessageResponse,
+)
+from app.services.chat import (
+    MAX_CHATS_PER_USER,
+    ChatConcurrencyGuard,
+    ChatErrorCode,
+    ChatService,
+    ChatServiceError,
+)
+
+router = APIRouter(prefix="/api/chats", tags=["chats"])
+
+
+def get_chat_service() -> ChatService:
+    return ChatService()
+
+
+def get_llm_provider(request: Request) -> LLMProvider:
+    provider: LLMProvider | None = getattr(request.app.state, "llm_provider", None)
+    if provider is None:
+        msg = "LLMProvider is not configured on application state"
+        raise RuntimeError(msg)
+    return provider
+
+
+def get_chat_guard(request: Request) -> ChatConcurrencyGuard:
+    guard: ChatConcurrencyGuard | None = getattr(request.app.state, "chat_guard", None)
+    if guard is None:
+        msg = "ChatConcurrencyGuard is not configured on application state"
+        raise RuntimeError(msg)
+    return guard
+
+
+def get_session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
+    factory: async_sessionmaker[AsyncSession] | None = getattr(
+        request.app.state,
+        "session_factory",
+        None,
+    )
+    if factory is None:
+        msg = "session_factory is not configured on application state"
+        raise RuntimeError(msg)
+    return factory
+
+
+@router.get("", response_model=ChatListResponse)
+async def list_chats(
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> ChatListResponse:
+    chats = await chat_service.list_chats(db_session, user.user_id)
+    return ChatListResponse(
+        items=[ChatListItemResponse.model_validate(c) for c in chats],
+        total=len(chats),
+        limit=MAX_CHATS_PER_USER,
+    )
+
+
+@router.get("/quota", response_model=ChatQuotaResponse)
+async def get_chat_quota(
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> ChatQuotaResponse:
+    active_settings = get_active_settings(request)
+    quota = await chat_service.get_quota(
+        db_session,
+        user.user_id,
+        daily_limit=active_settings.CHAT_DAILY_LIMIT,
+    )
+    return ChatQuotaResponse(
+        used=quota.used,
+        limit=quota.limit,
+        resets_at=quota.resets_at,
+        free_tier=True,
+    )
+
+
+@router.post("/messages")
+async def send_chat_message(
+    payload: ChatMessageSendRequest,
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+    llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
+    chat_guard: Annotated[ChatConcurrencyGuard, Depends(get_chat_guard)],
+    session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
+) -> StreamingResponse:
+    if not chat_guard.try_acquire(user.user_id):
+        raise ChatServiceError(ChatErrorCode.CHAT_IN_PROGRESS, status.HTTP_409_CONFLICT)
+
+    active_settings = get_active_settings(request)
+    lang = resolve_lang(request.cookies.get("lang"))
+
+    try:
+        prepared = await chat_service.prepare_turn(
+            db_session,
+            user.user_id,
+            chat_id=payload.chat_id,
+            text=payload.text,
+            daily_limit=active_settings.CHAT_DAILY_LIMIT,
+        )
+    except Exception:
+        chat_guard.release(user.user_id)
+        raise
+
+    stream = chat_service.stream_turn(
+        session_factory=session_factory,
+        llm_provider=llm_provider,
+        concurrency_guard=chat_guard,
+        user_id=user.user_id,
+        prepared=prepared,
+        lang=lang,
+        is_disconnected=request.is_disconnected,
+    )
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/{chat_id}", response_model=ChatDetailResponse)
+async def get_chat_detail(
+    chat_id: UUID,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> ChatDetailResponse:
+    chat, messages, citations_by_msg = await chat_service.get_chat_detail(
+        db_session,
+        user.user_id,
+        chat_id,
+    )
+    return ChatDetailResponse(
+        id=chat.id,
+        title=chat.title,
+        created_at=chat.created_at,
+        updated_at=chat.updated_at,
+        messages=[
+            MessageResponse(
+                id=msg.id,
+                role=cast(Literal["user", "assistant"], msg.role),
+                content=msg.content,
+                created_at=msg.created_at,
+                citations=[
+                    CitationResponse(
+                        position=cit.position,
+                        chunk_id=cit.chunk_id,
+                        file_id=cit.file_id,
+                        label=cit.label,
+                        unavailable=cit.unavailable,
+                    )
+                    for cit in citations_by_msg.get(msg.id, [])
+                ],
+            )
+            for msg in messages
+        ],
+    )
+
+
+@router.delete("/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_chat(
+    chat_id: UUID,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> Response:
+    await chat_service.delete_chat(db_session, user.user_id, chat_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -15,6 +15,7 @@ from app.db.models import (
     Collection,
     File,
     FileContent,
+    LLMUsage,
     Message,
     MessageCitation,
     Profile,
@@ -171,6 +172,7 @@ async def test_migrations_upgrade_downgrade_upgrade() -> None:
                 "chats",
                 "messages",
                 "message_citations",
+                "llm_usage",
             }
     finally:
         await owner_engine.dispose()
@@ -747,3 +749,54 @@ async def test_full_text_search_russian_and_english(
             .all()
         )
         assert list(en_matches) == [en_chunk_id]
+
+
+async def test_llm_usage_rls_and_cross_user_message_rejection(
+    app_session_maker: async_sessionmaker[AsyncSession],
+) -> None:
+    user_a = uuid4()
+    user_b = uuid4()
+    ids_a = await _populate_full_user_graph(app_session_maker, user_a)
+    ids_b = await _populate_full_user_graph(app_session_maker, user_b)
+
+    async with user_db_session(user_a, app_session_maker) as session:
+        session.add(
+            LLMUsage(
+                user_id=user_a,
+                message_id=ids_a["message_id"],
+                model="test/model",
+                prompt_tokens=100,
+                completion_tokens=20,
+                calls=1,
+            )
+        )
+
+    # Without app.user_id, llm_usage is invisible
+    async with app_session_maker() as session, session.begin():
+        assert (await session.execute(select(LLMUsage))).scalars().all() == []
+
+    # User B cannot see User A's llm_usage
+    async with user_db_session(user_b, app_session_maker) as session:
+        assert (await session.execute(select(LLMUsage))).scalars().all() == []
+
+    # User B cannot attach User A's message_id to User B's llm_usage
+    with pytest.raises(IntegrityError):
+        async with user_db_session(user_b, app_session_maker) as session:
+            session.add(
+                LLMUsage(
+                    user_id=user_b,
+                    message_id=ids_a["message_id"],
+                    model="test/model",
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                    calls=1,
+                )
+            )
+
+    # Deleting User A's message sets llm_usage.message_id = NULL without deleting usage row
+    async with user_db_session(user_a, app_session_maker) as session:
+        await session.execute(delete(Message).where(Message.id == ids_a["message_id"]))
+    async with user_db_session(user_a, app_session_maker) as session:
+        usage = (await session.execute(select(LLMUsage))).scalars().one()
+        assert usage.message_id is None
+        assert ids_b["message_id"] != usage.message_id

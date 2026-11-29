@@ -190,5 +190,16 @@
   "viewer.loading_part": "Загрузка...",
   "viewer.not_found.title": "Файл не найден",
   "viewer.not_found.body": "Возможно, файл был удалён или ссылка неверна.",
-  "viewer.not_found.back_to_files": "К файлам"
+  "viewer.not_found.back_to_files": "К файлам",
+  "chat.free_tier_note": "Бесплатная версия: ответы дают бесплатные модели, возможны задержки",
+  "chat.not_in_files": "В ваших файлах этого нет.",
+  "chat.status.searching": "Ищу: {query}",
+  "chat.status.searched_files": "Искал в файлах",
+  "chat.error.models_overloaded": "Бесплатные модели сейчас перегружены, попробуйте через минуту",
+  "chat.error.stream_interrupted": "Ответ оборвался. Попробуйте отправить вопрос ещё раз.",
+  "chat.error.daily_limit_exceeded": "Лимит на сегодня исчерпан, приходите завтра",
+  "chat.error.chat_in_progress": "Подождите завершения текущего ответа.",
+  "chat.error.chat_not_found": "Чат не найден.",
+  "chat.error.message_invalid": "Введите вопрос длиной от 1 до 2000 символов.",
+  "chat.error.unavailable": "Сервис чата временно недоступен. Попробуйте позже."
 }

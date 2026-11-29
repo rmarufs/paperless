@@ -1,5 +1,5 @@
 from app.db.models.base import APP_SCHEMA, Base
-from app.db.models.chat import Chat, Message, MessageCitation
+from app.db.models.chat import Chat, LLMUsage, Message, MessageCitation
 from app.db.models.file import Chunk, Collection, File, FileContent
 from app.db.models.profile import Profile
 
@@ -11,6 +11,7 @@ __all__ = [
     "Collection",
     "File",
     "FileContent",
+    "LLMUsage",
     "Message",
     "MessageCitation",
     "Profile",
