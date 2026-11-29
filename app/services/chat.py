@@ -1,14 +1,17 @@
 import asyncio
+import html
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from html.parser import HTMLParser
 from typing import Any
 from uuid import UUID
 
+from markdown_it import MarkdownIt
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.i18n import DEFAULT_LANG, resolve_lang, t
@@ -24,9 +27,11 @@ from app.integrations.llm import (
     LLMUsageEvent,
 )
 from app.repositories.chats import ChatRepository, CitationDraft, CitationWithFile
+from app.repositories.files import FileRepository
 from app.repositories.llm_usage import LLMUsageRepository
 from app.schemas.search import SearchHit
 from app.services.search import search_chunks
+from app.services.viewer import sanitize_html
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +99,127 @@ _SYSTEM_PROMPT_EN = (
 )
 
 _chat_repo = ChatRepository()
+_file_repo = FileRepository()
 _usage_repo = LLMUsageRepository()
+
+_CHAT_VOID_TAGS: frozenset[str] = frozenset({"br", "hr"})
+_NO_CITATION_BUTTON_TAGS: frozenset[str] = frozenset({"code", "pre", "a"})
+
+
+class _ChatAnswerHTMLParser(HTMLParser):
+    def __init__(
+        self,
+        citations_by_pos: dict[int, bool],
+        *,
+        lang: str,
+    ) -> None:
+        super().__init__(convert_charrefs=True)
+        self._citations_by_pos = citations_by_pos
+        self._lang = lang
+        self._out: list[str] = []
+        self._skip_a_stack: list[bool] = []
+        self._no_btn_depth = 0
+
+    def _format_attrs(self, attrs: list[tuple[str, str | None]]) -> str:
+        parts: list[str] = []
+        for name, value in attrs:
+            if value is None:
+                parts.append(f" {name}")
+            else:
+                parts.append(f' {name}="{html.escape(value, quote=True)}"')
+        return "".join(parts)
+
+    def _render_text_with_citations(self, text: str) -> str:
+        if self._no_btn_depth > 0 or not self._citations_by_pos or "[" not in text:
+            return html.escape(text, quote=False)
+
+        out: list[str] = []
+        last = 0
+        for match in _SINGLE_CITATION_RE.finditer(text):
+            pos = int(match.group(1))
+            if pos not in self._citations_by_pos:
+                continue
+            if match.start() > last:
+                out.append(html.escape(text[last : match.start()], quote=False))
+            unavailable = self._citations_by_pos[pos]
+            aria_label = t("chat.citation.aria", self._lang).format(position=pos)
+            escaped_aria = html.escape(aria_label, quote=True)
+            if unavailable:
+                out.append(
+                    f'<button type="button" class="ref is-unavailable" '
+                    f'data-citation-pos="{pos}" data-unavailable="true" '
+                    f'aria-label="{escaped_aria}" disabled>{pos}</button>'
+                )
+            else:
+                out.append(
+                    f'<button type="button" class="ref" '
+                    f'data-citation-pos="{pos}" aria-label="{escaped_aria}">{pos}</button>'
+                )
+            last = match.end()
+        if last < len(text):
+            out.append(html.escape(text[last:], quote=False))
+        return "".join(out)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            has_href = any(name == "href" and bool(val) for name, val in attrs)
+            self._skip_a_stack.append(not has_href)
+            if not has_href:
+                return
+
+        if tag in _NO_CITATION_BUTTON_TAGS:
+            self._no_btn_depth += 1
+
+        if tag == "table":
+            table_aria = html.escape(t("viewer.table_aria", self._lang), quote=True)
+            self._out.append(
+                f'<div class="doc-table-wrap" tabindex="0" role="region" aria-label="{table_aria}">'
+            )
+
+        self._out.append(f"<{tag}{self._format_attrs(attrs)}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _CHAT_VOID_TAGS:
+            return
+        if tag == "a":
+            skipped = self._skip_a_stack.pop() if self._skip_a_stack else False
+            if skipped:
+                return
+        if tag in _NO_CITATION_BUTTON_TAGS and self._no_btn_depth > 0:
+            self._no_btn_depth -= 1
+
+        self._out.append(f"</{tag}>")
+        if tag == "table":
+            self._out.append("</div>")
+
+    def handle_data(self, data: str) -> None:
+        self._out.append(self._render_text_with_citations(data))
+
+    def get_html(self) -> str:
+        return "".join(self._out).strip()
+
+
+def render_chat_answer_html(
+    content: str,
+    citations: Sequence[VerifiedCitation | CitationWithFile],
+    *,
+    lang: str = DEFAULT_LANG,
+) -> str:
+    """Render Markdown chat answer to sanitized HTML with citation buttons only for real links."""
+    if not content:
+        return ""
+    renderer = MarkdownIt("commonmark", {"html": False}).enable("table")
+    raw_html = renderer.render(content)
+    cleaned = sanitize_html(raw_html)
+    citations_by_pos: dict[int, bool] = {}
+    for cit in citations:
+        unavailable = isinstance(cit, CitationWithFile) and cit.unavailable
+        citations_by_pos[cit.position] = unavailable
+
+    parser = _ChatAnswerHTMLParser(citations_by_pos, lang=lang)
+    parser.feed(cleaned)
+    parser.close()
+    return parser.get_html()
 
 
 class ChatErrorCode(StrEnum):
@@ -260,6 +385,48 @@ def _format_tool_hits(
     return "\n\n".join(blocks)
 
 
+async def _iter_llm_with_disconnect(
+    events: AsyncIterator[Any],
+    is_disconnected: Callable[[], Awaitable[bool]],
+    poll_interval: float = 0.1,
+) -> AsyncIterator[Any]:
+    """Yield LLM events while cancelling promptly if the client disconnects mid-wait."""
+    iterator = aiter(events)
+
+    async def _next_event() -> Any:
+        return await iterator.__anext__()
+
+    try:
+        while True:
+            next_task: asyncio.Task[Any] = asyncio.create_task(_next_event())
+            try:
+                while not next_task.done():
+                    done, _ = await asyncio.wait({next_task}, timeout=poll_interval)
+                    if done:
+                        break
+                    if await is_disconnected():
+                        next_task.cancel()
+                        try:
+                            await next_task
+                        except asyncio.CancelledError, StopAsyncIteration:
+                            pass
+                        raise asyncio.CancelledError
+                yield next_task.result()
+            except StopAsyncIteration:
+                return
+            finally:
+                if not next_task.done():
+                    next_task.cancel()
+                    try:
+                        await next_task
+                    except asyncio.CancelledError, StopAsyncIteration:
+                        pass
+    finally:
+        aclose = getattr(iterator, "aclose", None)
+        if callable(aclose):
+            await aclose()
+
+
 def _extract_search_query(tool_call: LLMToolCall) -> str:
     raw_query = tool_call.arguments.get("query")
     if isinstance(raw_query, str):
@@ -275,6 +442,14 @@ class ChatService:
     ) -> list[Chat]:
         await set_rls_user(session, user_id)
         return await _chat_repo.list_by_user(session, user_id)
+
+    async def count_ready_files(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> int:
+        await set_rls_user(session, user_id)
+        return await _file_repo.count_ready_by_user(session, user_id)
 
     async def get_chat_detail(
         self,
@@ -510,7 +685,10 @@ class ChatService:
                 turn_tool_calls: list[LLMToolCall] = []
                 total_calls += 1
 
-                async for event in llm_provider.stream_chat(llm_messages, tools=tools_param):
+                async for event in _iter_llm_with_disconnect(
+                    llm_provider.stream_chat(llm_messages, tools=tools_param),
+                    is_disconnected,
+                ):
                     if await is_disconnected():
                         raise asyncio.CancelledError
 
@@ -623,12 +801,15 @@ class ChatService:
             )
             completed = True
 
+            answer_html = render_chat_answer_html(clean_text, verified_citations, lang=lang)
+
             yield format_sse_event(
                 "done",
                 {
                     "chat_id": str(prepared.chat_id),
                     "message_id": str(assistant_msg.id),
                     "content": clean_text,
+                    "html": answer_html,
                     "citations": [
                         {
                             "position": cit.position,

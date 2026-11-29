@@ -5,9 +5,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.integrations.llm import (
+    FakeLLMProvider,
     LLMDone,
     LLMError,
     LLMErrorCode,
@@ -17,8 +19,16 @@ from app.integrations.llm import (
     OpenRouterProvider,
     create_llm_provider,
 )
+from app.repositories.chats import CitationWithFile
 from app.schemas.search import SearchHit
-from app.services.chat import make_chat_title, verify_and_clean_citations
+from app.services.chat import (
+    SEARCH_DOCUMENTS_TOOL,
+    VerifiedCitation,
+    make_chat_title,
+    render_chat_answer_html,
+    verify_and_clean_citations,
+)
+from app.services.viewer import sanitize_html
 
 
 def _sse_bytes(lines: list[str]) -> bytes:
@@ -464,3 +474,132 @@ def test_verify_citations_handles_multi_refs_and_rejects_previous_turn_numbers()
     assert len(cits) == 1
     assert cits[0].chunk_id == hit.chunk_id
     assert cits[0].position == 1
+
+
+def test_render_chat_answer_html_strips_xss_and_unsafe_links() -> None:
+    malicious = (
+        "Ответ <script>alert(1)</script> "
+        '<img src="x" onerror="alert(2)"> '
+        "[js](javascript:alert(3)) "
+        "[data](data:text/html,<script>alert(4)</script>) "
+        "[safe](https://example.com/doc)"
+    )
+    rendered = render_chat_answer_html(malicious, [], lang="ru")
+    lowered = rendered.lower()
+    assert "<script" not in lowered
+    assert "<img" not in lowered
+    assert 'href="javascript:' not in lowered
+    assert 'href="data:' not in lowered
+    assert 'href="https://example.com/doc"' in rendered
+    assert 'target="_blank"' in rendered
+    assert "noopener" in rendered
+    assert "noreferrer" in rendered
+    assert "nofollow" in rendered
+
+    # Also verify the nh3 sanitizer layer directly rejects raw HTML XSS payloads.
+    raw_sanitized = sanitize_html(
+        '<p>ok</p><script>alert(1)</script><img src="x" onerror="alert(2)">'
+        '<a href="javascript:alert(3)">js</a><a href="data:text/html,hi">data</a>'
+    ).lower()
+    assert "<script" not in raw_sanitized
+    assert "onerror" not in raw_sanitized
+    assert "javascript:" not in raw_sanitized
+    assert "data:text/html" not in raw_sanitized
+
+
+def test_render_chat_answer_html_turns_only_existing_citations_into_buttons() -> None:
+    verified = [
+        VerifiedCitation(
+            position=1,
+            chunk_id=uuid4(),
+            file_id=uuid4(),
+            label="Договор.pdf, стр. 2",
+        ),
+    ]
+    rendered = render_chat_answer_html("Факт один [1], несуществующий [2] и `[1]`.", verified)
+    assert '<button type="button" class="ref" data-citation-pos="1"' in rendered
+    assert 'data-citation-pos="2"' not in rendered
+    assert "[2]" in rendered
+    assert "<code>[1]</code>" in rendered
+
+    unavailable_cit = CitationWithFile(
+        message_id=uuid4(),
+        position=1,
+        chunk_id=None,
+        file_id=None,
+        label="Удалённый.pdf",
+    )
+    rendered_unavail = render_chat_answer_html("См. [1].", [unavailable_cit], lang="ru")
+    assert 'data-unavailable="true"' in rendered_unavail
+    assert "disabled" in rendered_unavail
+
+
+async def test_fake_llm_search_mode_calls_search_and_handles_hits_and_empty() -> None:
+    provider = FakeLLMProvider(mode="search")
+
+    # 1. User message triggers search_documents tool call using question keywords.
+    step1_events = [
+        ev
+        async for ev in provider.stream_chat(
+            [
+                {"role": "system", "content": "В ваших файлах этого нет."},
+                {"role": "user", "content": "Что написано про администратора поддержки?"},
+            ],
+            tools=[SEARCH_DOCUMENTS_TOOL],
+        )
+    ]
+    tool_calls = [ev for ev in step1_events if isinstance(ev, LLMToolCall)]
+    assert len(tool_calls) == 1
+    assert tool_calls[0].name == "search_documents"
+    assert "администратора" in str(tool_calls[0].arguments.get("query", "")).lower()
+
+    # 2. Tool hit produces chunked text with [1].
+    step2_events = [
+        ev
+        async for ev in provider.stream_chat(
+            [
+                {"role": "system", "content": "В ваших файлах этого нет."},
+                {"role": "user", "content": "Контакты поддержки"},
+                {
+                    "role": "tool",
+                    "tool_call_id": "fake_search_1",
+                    "content": "[1] sample_utf8.txt\nОбратитесь к администратору.",
+                },
+            ],
+            tools=[SEARCH_DOCUMENTS_TOOL],
+        )
+    ]
+    deltas = [ev.text for ev in step2_events if isinstance(ev, LLMTextDelta)]
+    assert len(deltas) >= 2
+    assert "[1]" in "".join(deltas)
+
+    # 3. Empty tool result produces "В ваших файлах этого нет."
+    step3_events = [
+        ev
+        async for ev in provider.stream_chat(
+            [
+                {"role": "system", "content": "В ваших файлах этого нет."},
+                {"role": "user", "content": "Несуществующая тема"},
+                {
+                    "role": "tool",
+                    "tool_call_id": "fake_search_1",
+                    "content": "Ничего не найдено.",
+                },
+            ],
+            tools=[SEARCH_DOCUMENTS_TOOL],
+        )
+    ]
+    assert "".join(ev.text for ev in step3_events if isinstance(ev, LLMTextDelta)) == (
+        "В ваших файлах этого нет."
+    )
+
+
+def test_fake_llm_search_mode_forbidden_in_production() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            ENV="production",
+            AUTH_PROVIDER="supabase",
+            LLM_PROVIDER="openrouter",
+            FAKE_LLM_MODE="search",
+            SECRET_KEY="a" * 40,
+        )

@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 EnvType = Literal["development", "test", "production"]
 AuthProviderType = Literal["supabase", "fake"]
 LlmProviderType = Literal["openrouter", "fake"]
+FakeLlmModeType = Literal["scripted", "search"]
 
 _DEFAULT_DEV_SECRET_KEY = "dev-insecure-csrf-secret-key"
 DEFAULT_LLM_MODELS = (
@@ -30,6 +31,7 @@ class Settings(BaseSettings):
     TEST_MIGRATION_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless_test"
     AUTH_PROVIDER: AuthProviderType = "supabase"
     LLM_PROVIDER: LlmProviderType = "openrouter"
+    FAKE_LLM_MODE: FakeLlmModeType = "scripted"
 
     SUPABASE_URL: str = "https://example.supabase.co"
     SUPABASE_ANON_KEY: str = "public-anon-key-placeholder"
@@ -50,7 +52,9 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_production_settings(self) -> Settings:
         if self.ENV == "production" and (
-            self.AUTH_PROVIDER == "fake" or self.LLM_PROVIDER == "fake"
+            self.AUTH_PROVIDER == "fake"
+            or self.LLM_PROVIDER == "fake"
+            or self.FAKE_LLM_MODE == "search"
         ):
             msg = "Fake providers are not allowed when ENV is 'production'."
             raise ValueError(msg)

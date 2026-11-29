@@ -7,6 +7,9 @@
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/components.css">
+  {% if show_chat_panel %}
+  <link rel="stylesheet" href="/static/css/chat.css">
+  {% endif %}
   {% block head %}{% endblock %}
 </head>
 <body data-authenticated="{{ 'true' if is_authenticated else 'false' }}"{% if body_class %} class="{{ body_class }}"{% endif %}>
@@ -72,9 +75,53 @@
     </div>
   </header>
 
-  <main class="page-main">
-    {% block content %}{% endblock %}
-  </main>
+  <div class="app-workspace">
+    <main class="page-main">
+      {% block content %}{% endblock %}
+    </main>
+
+    {% if show_chat_panel %}
+    <aside
+      id="chat-side-panel"
+      class="chat-panel"
+      data-chat-root="panel"
+      aria-label="{{ t('chat.panel.aria') }}"
+      hidden
+    >
+      <header class="chd">
+        <div class="tt">
+          <span class="t1" data-chat-title>{{ t("chat.new_title") }}</span>
+          <span class="t2" data-chat-subtitle>{{ t("chat.subtitle.files_generic") }}</span>
+        </div>
+        <button type="button" class="newc" data-chat-action="new">{{ t("chat.btn.new") }}</button>
+        <button
+          type="button"
+          class="panel-icon-btn"
+          data-chat-action="expand"
+          aria-label="{{ t('chat.btn.expand_aria') }}"
+          title="{{ t('chat.btn.expand_aria') }}"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5 9.25 6.75M2.5 13.5l4.25-4.25"/>
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="panel-icon-btn"
+          data-chat-action="close"
+          aria-label="{{ t('chat.btn.close_aria') }}"
+          title="{{ t('chat.btn.close_aria') }}"
+        >
+          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 3l8 8M11 3l-8 8"/>
+          </svg>
+        </button>
+      </header>
+      {% set chat_initial_has_chat = false %}
+      {% include "_chat_body.html" %}
+    </aside>
+    {% endif %}
+  </div>
 
   {% if not hide_nav %}
   <nav class="nav" aria-label="{{ t('nav.mobile_aria') }}">
@@ -102,7 +149,13 @@
   </nav>
   {% endif %}
 
+  {% if show_chat_panel %}
+  <script id="chat-panel-i18n" type="application/json">{{ chat_panel_i18n | tojson }}</script>
+  {% endif %}
   <script src="/static/js/ui.js" defer></script>
+  {% if show_chat_panel %}
+  <script src="/static/js/chat.js" defer></script>
+  {% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

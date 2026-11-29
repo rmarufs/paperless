@@ -1,0 +1,52 @@
+<div class="chat-body">
+  <div class="chat-empty" data-chat-empty{% if chat_initial_has_chat %} hidden{% endif %}>
+    <div class="t">{{ t("chat.empty.title") }}</div>
+    <div class="s">{{ t("chat.empty.subtitle") }}</div>
+    <div class="ex1">{{ t("chat.empty.example_prefix") }}<br>{{ t("chat.empty.example") }}</div>
+  </div>
+
+  <div
+    class="chat-msgs"
+    data-chat-msgs
+    role="log"
+    aria-live="polite"
+    aria-relevant="additions text"
+    aria-label="{{ t('chat.messages.aria') }}"
+    {% if not chat_initial_has_chat %}hidden{% endif %}
+  ></div>
+
+  <div class="chat-ask">
+    <form class="chat-form" data-chat-form novalidate>
+      <div class="chat-input-box" data-chat-input-box>
+        <div class="chat-textarea-wrap" data-replicated-value="">
+          <textarea
+            class="chat-input"
+            data-chat-input
+            rows="1"
+            maxlength="2200"
+            placeholder="{{ t('chat.input.placeholder_more') if chat_initial_has_chat else t('chat.input.placeholder') }}"
+            aria-label="{{ t('chat.input.aria') }}"
+          ></textarea>
+        </div>
+        <span class="chat-char-count" data-chat-counter hidden></span>
+        <button
+          type="submit"
+          class="send off"
+          data-chat-send
+          data-state="send"
+          aria-label="{{ t('chat.btn.send_aria') }}"
+          title="{{ t('chat.btn.send_aria') }}"
+          disabled
+        >
+          <svg class="icon-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>
+          </svg>
+          <svg class="icon-stop" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <rect x="4" y="4" width="8" height="8" rx="1.8"/>
+          </svg>
+        </button>
+      </div>
+    </form>
+    <div class="chat-quota" data-chat-quota></div>
+  </div>
+</div>

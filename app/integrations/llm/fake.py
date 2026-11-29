@@ -1,8 +1,9 @@
 import asyncio
+import re
 from collections import deque
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from app.integrations.llm.types import (
     LLMDone,
@@ -13,6 +14,99 @@ from app.integrations.llm.types import (
     LLMToolCall,
     LLMUsageEvent,
 )
+
+_WORD_RE = re.compile(r"[0-9A-Za-zА-Яа-яЁё]+")
+_QUESTION_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "а",
+        "в",
+        "во",
+        "где",
+        "для",
+        "до",
+        "есть",
+        "за",
+        "и",
+        "из",
+        "к",
+        "как",
+        "какая",
+        "какие",
+        "какого",
+        "какой",
+        "когда",
+        "кто",
+        "ли",
+        "на",
+        "не",
+        "но",
+        "о",
+        "об",
+        "от",
+        "по",
+        "почему",
+        "при",
+        "про",
+        "с",
+        "со",
+        "у",
+        "указано",
+        "что",
+        "это",
+        "about",
+        "an",
+        "and",
+        "are",
+        "does",
+        "for",
+        "from",
+        "how",
+        "in",
+        "is",
+        "of",
+        "on",
+        "or",
+        "say",
+        "the",
+        "to",
+        "what",
+        "when",
+        "where",
+        "who",
+    }
+)
+
+
+def _extract_keywords(question: str) -> str:
+    tokens = _WORD_RE.findall(question)
+    filtered = [tok for tok in tokens if len(tok) >= 2 and tok.lower() not in _QUESTION_STOPWORDS]
+    chosen = filtered[:6] if filtered else [tok for tok in tokens if len(tok) >= 2][:6]
+    if chosen:
+        return " ".join(chosen)
+    return question.strip()[:80]
+
+
+def _extract_first_excerpt(tool_content: str) -> str | None:
+    if not tool_content.startswith("[1] "):
+        return None
+    next_idx = tool_content.find("\n\n[2] ")
+    block = tool_content if next_idx == -1 else tool_content[:next_idx]
+    nl_idx = block.find("\n")
+    body = block[nl_idx + 1 :] if nl_idx != -1 else block[4:]
+    collapsed = " ".join(body.split())
+    if not collapsed:
+        return None
+    if len(collapsed) <= 180:
+        return collapsed
+    cut = collapsed[:180].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{cut}…" if cut else f"{collapsed[:180]}…"
+
+
+def _is_english_prompt(messages: Sequence[dict[str, Any]]) -> bool:
+    for msg in messages:
+        if msg.get("role") == "system":
+            return "This is not in your files." in str(msg.get("content") or "")
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +136,7 @@ class FakeLLMProvider:
     _steps: deque[FakeLLMStep] = field(default_factory=deque)
     recorded_calls: list[FakeRecordedCall] = field(default_factory=list)
     default_answer: str = "В ваших файлах этого нет."
+    mode: Literal["scripted", "search"] = "scripted"
 
     def set_steps(self, steps: Sequence[FakeLLMStep]) -> None:
         self._steps = deque(steps)
@@ -52,6 +147,37 @@ class FakeLLMProvider:
     def reset(self) -> None:
         self._steps.clear()
         self.recorded_calls.clear()
+
+    def _build_search_mode_step(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: Sequence[dict[str, Any]] | None,
+    ) -> FakeLLMStep:
+        is_en = _is_english_prompt(messages)
+        not_found = "This is not in your files." if is_en else "В ваших файлах этого нет."
+        last_msg = messages[-1] if messages else {}
+        role = last_msg.get("role")
+
+        if role == "user" and tools:
+            query = _extract_keywords(str(last_msg.get("content") or ""))
+            return FakeLLMStep(
+                tool_calls=(
+                    LLMToolCall(
+                        call_id="fake_search_1",
+                        name="search_documents",
+                        arguments={"query": query},
+                    ),
+                ),
+            )
+
+        if role == "tool":
+            snippet = _extract_first_excerpt(str(last_msg.get("content") or ""))
+            if snippet is None:
+                return FakeLLMStep(text_chunks=(not_found,))
+            prefix = "According to your document: " if is_en else "По данным документа: "
+            return FakeLLMStep(text_chunks=(prefix, f"{snippet} ", "[1]."))
+
+        return FakeLLMStep(text_chunks=(not_found,))
 
     async def stream_chat(
         self,
@@ -66,11 +192,12 @@ class FakeLLMProvider:
             )
         )
 
-        step = (
-            self._steps.popleft()
-            if self._steps
-            else FakeLLMStep(text_chunks=(self.default_answer,))
-        )
+        if self._steps:
+            step = self._steps.popleft()
+        elif self.mode == "search":
+            step = self._build_search_mode_step(messages, tools)
+        else:
+            step = FakeLLMStep(text_chunks=(self.default_answer,))
 
         if step.started_event is not None:
             step.started_event.set()

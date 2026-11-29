@@ -24,6 +24,7 @@ from app.services.chat import (
     ChatErrorCode,
     ChatService,
     ChatServiceError,
+    render_chat_answer_html,
 )
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
@@ -147,25 +148,31 @@ async def send_chat_message(
 @router.get("/{chat_id}", response_model=ChatDetailResponse)
 async def get_chat_detail(
     chat_id: UUID,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(current_user)],
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     chat_service: Annotated[ChatService, Depends(get_chat_service)],
 ) -> ChatDetailResponse:
+    lang = resolve_lang(request.cookies.get("lang"))
     chat, messages, citations_by_msg = await chat_service.get_chat_detail(
         db_session,
         user.user_id,
         chat_id,
     )
-    return ChatDetailResponse(
-        id=chat.id,
-        title=chat.title,
-        created_at=chat.created_at,
-        updated_at=chat.updated_at,
-        messages=[
+    response_messages: list[MessageResponse] = []
+    for msg in messages:
+        msg_citations = citations_by_msg.get(msg.id, [])
+        msg_html = (
+            render_chat_answer_html(msg.content, msg_citations, lang=lang)
+            if msg.role == "assistant"
+            else ""
+        )
+        response_messages.append(
             MessageResponse(
                 id=msg.id,
                 role=cast(Literal["user", "assistant"], msg.role),
                 content=msg.content,
+                html=msg_html,
                 created_at=msg.created_at,
                 citations=[
                     CitationResponse(
@@ -175,11 +182,16 @@ async def get_chat_detail(
                         label=cit.label,
                         unavailable=cit.unavailable,
                     )
-                    for cit in citations_by_msg.get(msg.id, [])
+                    for cit in msg_citations
                 ],
             )
-            for msg in messages
-        ],
+        )
+    return ChatDetailResponse(
+        id=chat.id,
+        title=chat.title,
+        created_at=chat.created_at,
+        updated_at=chat.updated_at,
+        messages=response_messages,
     )
 
 

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import AuthenticatedUser, get_active_settings, optional_current_user
 from app.core.i18n import TRANSLATIONS, make_translator, resolve_lang, resolve_theme
 from app.db.session import get_db_session
+from app.services.chat import ChatService, ChatServiceError
 from app.services.viewer import (
     ViewerFileNotReadyError,
     ViewerNotFoundError,
@@ -22,7 +23,13 @@ router = APIRouter()
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 
-SectionType = Literal["home", "files", "ui", "auth"]
+SectionType = Literal["home", "files", "chat", "ui", "auth"]
+
+
+def _chat_page_translations(lang: str) -> dict[str, str]:
+    resolved = resolve_lang(lang)
+    catalog = TRANSLATIONS[resolved]
+    return {key: value for key, value in catalog.items() if key.startswith("chat.")}
 
 
 def _build_page_context(
@@ -35,14 +42,18 @@ def _build_page_context(
 ) -> dict[str, Any]:
     lang = resolve_lang(request.cookies.get("lang"))
     theme = resolve_theme(request.cookies.get("theme"))
+    show_chat_panel = is_authenticated and not hide_nav and active_section != "chat"
     ctx: dict[str, Any] = {
         "lang": lang,
         "theme": theme,
         "active_section": active_section,
         "is_authenticated": is_authenticated,
         "hide_nav": hide_nav,
+        "show_chat_panel": show_chat_panel,
         "t": make_translator(lang),
     }
+    if show_chat_panel:
+        ctx["chat_panel_i18n"] = _chat_page_translations(lang)
     if extra:
         ctx.update(extra)
     return ctx
@@ -85,16 +96,30 @@ def get_viewer_service() -> ViewerService:
     return ViewerService()
 
 
+def get_chat_service() -> ChatService:
+    return ChatService()
+
+
 def _viewer_page_translations(lang: str) -> dict[str, str]:
     resolved = resolve_lang(lang)
     catalog = TRANSLATIONS[resolved]
     return {key: value for key, value in catalog.items() if key.startswith("viewer.")}
 
 
-def _resolve_back_url(request: Request, from_source: str | None) -> str:
+def _resolve_back_url(
+    request: Request,
+    from_source: str | None,
+    chat_id: str | None = None,
+) -> str:
     if from_source == "home":
         return "/"
     if from_source == "chat":
+        if chat_id:
+            try:
+                parsed_chat_id = UUID(chat_id)
+                return f"/chat/{parsed_chat_id}"
+            except ValueError:
+                pass
         referer = request.headers.get("referer")
         if referer:
             parsed = urlparse(referer)
@@ -108,6 +133,22 @@ def _resolve_back_url(request: Request, from_source: str | None) -> str:
                 return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
         return "/"
     return "/files"
+
+
+def _resolve_chat_back_url(request: Request) -> str:
+    referer = request.headers.get("referer")
+    if referer:
+        parsed = urlparse(referer)
+        req_url = request.url
+        if (
+            parsed.scheme == req_url.scheme
+            and parsed.netloc == req_url.netloc
+            and parsed.path.startswith("/")
+            and not parsed.path.startswith("/chat")
+            and parsed.path not in {"/login", "/register", "/forgot-password", "/reset-password"}
+        ):
+            return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+    return "/"
 
 
 @router.get("/files", response_class=HTMLResponse)
@@ -140,6 +181,7 @@ async def file_viewer_page(
     viewer_service: Annotated[ViewerService, Depends(get_viewer_service)],
     chunk: Annotated[list[str] | None, Query()] = None,
     from_source: Annotated[str | None, Query(alias="from")] = None,
+    chat_id: Annotated[str | None, Query(alias="chat")] = None,
 ) -> Response:
     if user is None:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
@@ -225,12 +267,121 @@ async def file_viewer_page(
         extra={
             "body_class": "viewer-page",
             "doc": doc,
-            "back_url": _resolve_back_url(request, from_source),
+            "back_url": _resolve_back_url(request, from_source, chat_id),
             "viewer_state": viewer_state,
             "viewer_i18n": _viewer_page_translations(lang),
         },
     )
     return templates.TemplateResponse(request=request, name="viewer.html", context=context)
+
+
+def _chat_not_found_response(request: Request) -> HTMLResponse:
+    lang = resolve_lang(request.cookies.get("lang"))
+    tr = make_translator(lang)
+    not_found_ctx = _build_page_context(
+        request,
+        active_section="chat",
+        is_authenticated=True,
+        extra={
+            "not_found_title": tr("chat.not_found.title"),
+            "not_found_body": tr("chat.not_found.body"),
+            "not_found_back_url": "/",
+            "not_found_back_label": tr("chat.not_found.back_home"),
+        },
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="not_found.html",
+        context=not_found_ctx,
+        status_code=status.HTTP_404_NOT_FOUND,
+    )
+
+
+@router.get("/chat", response_class=HTMLResponse)
+async def new_chat_page(
+    request: Request,
+    user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> Response:
+    if user is None:
+        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    lang = resolve_lang(request.cookies.get("lang"))
+    ready_files_count = await chat_service.count_ready_files(db_session, user.user_id)
+    back_url = _resolve_chat_back_url(request)
+    chat_state = {
+        "chatId": None,
+        "title": None,
+        "updatedAt": None,
+        "readyFilesCount": ready_files_count,
+        "backUrl": back_url,
+    }
+    context = _build_page_context(
+        request,
+        active_section="chat",
+        is_authenticated=True,
+        extra={
+            "body_class": "chat-page",
+            "back_url": back_url,
+            "chat_title": None,
+            "ready_files_count": ready_files_count,
+            "chat_state": chat_state,
+            "chat_i18n": _chat_page_translations(lang),
+        },
+    )
+    return templates.TemplateResponse(request=request, name="chat.html", context=context)
+
+
+@router.get("/chat/{chat_id}", response_class=HTMLResponse)
+async def saved_chat_page(
+    chat_id: str,
+    request: Request,
+    user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> Response:
+    if user is None:
+        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    try:
+        parsed_chat_id = UUID(chat_id)
+    except ValueError:
+        return _chat_not_found_response(request)
+
+    try:
+        chat, _messages, _citations = await chat_service.get_chat_detail(
+            db_session,
+            user.user_id,
+            parsed_chat_id,
+        )
+    except ChatServiceError:
+        return _chat_not_found_response(request)
+
+    lang = resolve_lang(request.cookies.get("lang"))
+    ready_files_count = await chat_service.count_ready_files(db_session, user.user_id)
+    back_url = _resolve_chat_back_url(request)
+    chat_state = {
+        "chatId": str(chat.id),
+        "title": chat.title,
+        "updatedAt": chat.updated_at.isoformat(),
+        "readyFilesCount": ready_files_count,
+        "backUrl": back_url,
+    }
+    context = _build_page_context(
+        request,
+        active_section="chat",
+        is_authenticated=True,
+        extra={
+            "body_class": "chat-page",
+            "back_url": back_url,
+            "chat_title": chat.title,
+            "ready_files_count": ready_files_count,
+            "chat_state": chat_state,
+            "chat_i18n": _chat_page_translations(lang),
+        },
+    )
+    return templates.TemplateResponse(request=request, name="chat.html", context=context)
 
 
 @router.get("/login", response_class=HTMLResponse)

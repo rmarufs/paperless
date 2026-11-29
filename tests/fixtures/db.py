@@ -119,7 +119,9 @@ async def app_session_maker(
 def _build_app_with_db_url(
     database_url: str,
     connect_timeout: float | None = None,
-) -> tuple[FastAPI, AsyncEngine, FakeAuthProvider]:
+    *,
+    fake_llm_mode: Literal["scripted", "search"] = "scripted",
+) -> tuple[FastAPI, AsyncEngine, FakeAuthProvider, FakeLLMProvider]:
     test_engine = _create_app_role_engine(
         database_url,
         connect_timeout=connect_timeout,
@@ -135,21 +137,21 @@ def _build_app_with_db_url(
             yield session
 
     fake_auth = FakeAuthProvider()
-    fake_llm = FakeLLMProvider()
+    fake_llm = FakeLLMProvider(mode=fake_llm_mode)
     application = create_app(
         auth_provider=fake_auth,
         llm_provider=fake_llm,
         session_factory=session_maker,
     )
     application.dependency_overrides[get_db_session] = _override_get_db_session
-    return application, test_engine, fake_auth
+    return application, test_engine, fake_auth, fake_llm
 
 
 @pytest.fixture
 async def test_app(migrated_test_db: None) -> AsyncIterator[FastAPI]:
     _ = migrated_test_db
     await _truncate_all_app_tables(settings.TEST_MIGRATION_DATABASE_URL)
-    application, test_engine, _ = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
+    application, test_engine, _, _ = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
     try:
         yield application
     finally:
@@ -159,7 +161,7 @@ async def test_app(migrated_test_db: None) -> AsyncIterator[FastAPI]:
 
 @pytest.fixture
 async def unavailable_db_app() -> AsyncIterator[FastAPI]:
-    application, test_engine, _ = _build_app_with_db_url(
+    application, test_engine, _, _ = _build_app_with_db_url(
         "postgresql+asyncpg://127.0.0.1:1/paperless_test",
         connect_timeout=0.2,
     )
@@ -177,13 +179,16 @@ def _get_free_port() -> int:
 @pytest.fixture(scope="session")
 def _live_server_bundle(
     migrated_test_db: None,
-) -> Iterator[tuple[str, FakeAuthProvider]]:
+) -> Iterator[tuple[str, FakeAuthProvider, FakeLLMProvider]]:
     _ = migrated_test_db
     port = _get_free_port()
     base_url = f"http://127.0.0.1:{port}"
-    application, _, fake_auth = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
+    application, _, fake_auth, fake_llm = _build_app_with_db_url(
+        settings.TEST_MIGRATION_DATABASE_URL,
+        fake_llm_mode="search",
+    )
     application.state.custom_settings = settings.model_copy(
-        update={"APP_BASE_URL": base_url},
+        update={"APP_BASE_URL": base_url, "FAKE_LLM_MODE": "search"},
     )
     fake_auth.seed_confirmed_user(
         email="e2e@example.com",
@@ -212,7 +217,7 @@ def _live_server_bundle(
         msg = f"Live test server failed to start on port {port}"
         raise RuntimeError(msg)
 
-    yield base_url, fake_auth
+    yield base_url, fake_auth, fake_llm
 
     server.should_exit = True
     thread.join(timeout=5.0)
@@ -220,16 +225,23 @@ def _live_server_bundle(
 
 @pytest.fixture(scope="session")
 def live_server_url(
-    _live_server_bundle: tuple[str, FakeAuthProvider],
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider],
 ) -> str:
     return _live_server_bundle[0]
 
 
 @pytest.fixture(scope="session")
 def live_fake_auth(
-    _live_server_bundle: tuple[str, FakeAuthProvider],
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider],
 ) -> FakeAuthProvider:
     return _live_server_bundle[1]
+
+
+@pytest.fixture(scope="session")
+def live_fake_llm(
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider],
+) -> FakeLLMProvider:
+    return _live_server_bundle[2]
 
 
 # sync_playwright запускает собственный цикл asyncio в текущем потоке, поэтому браузер

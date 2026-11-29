@@ -36,6 +36,7 @@ class MessageResponse(BaseModel):
     id: UUID
     role: Literal["user", "assistant"]
     content: str
+    html: str = ""
     created_at: datetime
     citations: list[CitationResponse]
 

@@ -17,6 +17,18 @@ class FileRepository:
         result = await session.execute(stmt)
         return int(result.scalar_one())
 
+    async def count_ready_by_user(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> int:
+        stmt = select(func.count(File.id)).where(
+            File.user_id == user_id,
+            File.status == "ready",
+        )
+        result = await session.execute(stmt)
+        return int(result.scalar_one())
+
     async def list_by_user(
         self,
         session: AsyncSession,

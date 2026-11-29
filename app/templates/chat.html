@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}{{ chat_title or t("chat.new_title") }} — {{ t("brand.name") }}{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/static/css/chat.css">
+{% endblock %}
+
+{% block content %}
+<section class="fchat" id="chat-full-root" data-chat-root="full">
+  <header class="chd">
+    <a href="{{ back_url }}" class="back" id="chat-back" aria-label="{{ t('chat.back_aria') }}">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 3 5 8l5 5"/>
+      </svg>
+    </a>
+
+    <div class="tt">
+      <h1 class="t1" data-chat-title>{{ chat_title or t("chat.new_title") }}</h1>
+      <span class="t2" data-chat-subtitle>
+        {% if not chat_title %}
+          {% if ready_files_count % 10 == 1 and ready_files_count % 100 != 11 %}
+            {{ t("chat.subtitle.files_one").replace("{count}", ready_files_count|string) }}
+          {% else %}
+            {{ t("chat.subtitle.files_many").replace("{count}", ready_files_count|string) }}
+          {% endif %}
+        {% endif %}
+      </span>
+    </div>
+
+    <button type="button" class="newc" data-chat-action="new">{{ t("chat.btn.new") }}</button>
+    <button type="button" class="side" data-chat-action="side">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <rect x="2" y="3" width="12" height="10" rx="2"/>
+        <path d="M10 3v10"/>
+      </svg>
+      <span>{{ t("chat.btn.side") }}</span>
+    </button>
+  </header>
+
+  {% set chat_initial_has_chat = chat_state.chatId is not none %}
+  {% include "_chat_body.html" %}
+</section>
+
+<script id="chat-state" type="application/json">{{ chat_state | tojson }}</script>
+<script id="chat-i18n" type="application/json">{{ chat_i18n | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/chat.js" defer></script>
+{% endblock %}

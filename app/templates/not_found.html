@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}{{ t("viewer.not_found.title") }} — {{ t("brand.name") }}{% endblock %}
+{% block title %}{{ not_found_title or t("viewer.not_found.title") }} — {{ t("brand.name") }}{% endblock %}
 
 {% block content %}
 <section class="page-container not-found-page">
   <div class="card not-found-card">
-    <h1 class="not-found-title">{{ t("viewer.not_found.title") }}</h1>
-    <p class="not-found-body">{{ t("viewer.not_found.body") }}</p>
-    <a href="/files" class="btn soft">{{ t("viewer.not_found.back_to_files") }}</a>
+    <h1 class="not-found-title">{{ not_found_title or t("viewer.not_found.title") }}</h1>
+    <p class="not-found-body">{{ not_found_body or t("viewer.not_found.body") }}</p>
+    <a href="{{ not_found_back_url or '/files' }}" class="btn soft">{{ not_found_back_label or t("viewer.not_found.back_to_files") }}</a>
   </div>
 </section>
 {% endblock %}

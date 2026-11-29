@@ -1,0 +1,324 @@
+import asyncio
+import re
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from playwright.sync_api import Page
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.core.config import settings
+from app.integrations.auth.fake import FakeAuthProvider
+from app.integrations.llm.fake import FakeLLMProvider, FakeLLMStep
+from app.integrations.llm.types import LLMErrorCode
+from tests.fixtures.db import PlaywrightRunner
+
+FILES_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "files"
+SCREENSHOTS_DIR = Path(__file__).resolve().parents[2] / "test-results" / "screenshots"
+CHAT_URL_RE = re.compile(r"/chat/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _login_fresh_user(
+    page: Page,
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    email: str,
+) -> str:
+    seeded = live_fake_auth.seed_confirmed_user(
+        email=email,
+        password="password123",
+        first_name="Анна",
+        last_name="Петрова",
+        profession="Юрист",
+    )
+    page.goto(f"{live_server_url}/login")
+    status_code = page.evaluate(
+        """async (email) => {
+            const match = document.cookie.match(/(?:^|;\\s*)csrf_token=([^;]+)/);
+            const csrf = match ? decodeURIComponent(match[1]) : "";
+            const resp = await fetch("/auth/login", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrf,
+                },
+                body: JSON.stringify({ email, password: "password123" }),
+            });
+            return resp.status;
+        }""",
+        email,
+    )
+    assert status_code == 200
+    return str(seeded.user_id)
+
+
+def _has_horizontal_scroll(page: Page) -> bool:
+    return bool(
+        page.evaluate(
+            "() => document.documentElement.scrollWidth > document.documentElement.clientWidth"
+        )
+    )
+
+
+def _upload_and_wait_ready(page: Page, live_server_url: str, file_path: Path) -> str:
+    page.goto(f"{live_server_url}/files")
+    page.locator("#files-upload-input").set_input_files(str(file_path))
+    row = page.locator(".file-row[data-file-id]").filter(has_text=file_path.name)
+    row.locator(".st.ok", has_text="Готов").wait_for(state="visible", timeout=20000)
+    file_id = row.get_attribute("data-file-id")
+    assert file_id is not None
+    return file_id
+
+
+def _seed_daily_usage_rows(user_id: str, count: int) -> None:
+    async def _insert() -> None:
+        eng = create_async_engine(settings.TEST_MIGRATION_DATABASE_URL)
+        try:
+            async with eng.begin() as conn:
+                for _ in range(count):
+                    await conn.execute(
+                        text(
+                            "INSERT INTO app.llm_usage "
+                            "(user_id, message_id, model, prompt_tokens, completion_tokens, calls) "
+                            "VALUES (CAST(:uid AS uuid), NULL, 'fake/test-model', 10, 5, 1)"
+                        ),
+                        {"uid": user_id},
+                    )
+        finally:
+            await eng.dispose()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(asyncio.run, _insert()).result()
+
+
+def _set_theme(page: Page, theme: str) -> None:
+    page.evaluate(
+        """(theme) => {
+            document.documentElement.setAttribute("data-theme", theme);
+            document.cookie = "theme=" + theme + "; Path=/; Max-Age=31536000; SameSite=Lax";
+        }""",
+        theme,
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        (1440, 900),
+        (390, 844),
+    ],
+)
+def test_chat_flow_sources_side_panel_and_screenshots(
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    live_fake_llm: FakeLLMProvider,
+    run_in_playwright: PlaywrightRunner,
+    width: int,
+    height: int,
+) -> None:
+    SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    email = f"chat-e2e-{width}-{uuid4().hex[:8]}@example.com"
+    live_fake_llm.reset()
+    live_fake_llm.mode = "search"
+
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": width, "height": height})
+        _login_fresh_user(page, live_server_url, live_fake_auth, email)
+        _set_theme(page, "light")
+
+        # Upload a real searchable document so FakeLLMProvider(mode="search") hits real chunks.
+        file_id = _upload_and_wait_ready(page, live_server_url, FILES_DIR / "sample_utf8.txt")
+
+        # 1. Open new chat (/chat) and verify empty state + italic example + quota.
+        page.goto(f"{live_server_url}/chat")
+        page.locator("[data-chat-empty]").wait_for(state="visible", timeout=10000)
+        example = page.locator("[data-chat-empty] .ex1")
+        assert "Саламова" in example.inner_text()
+        assert example.evaluate("el => el.tagName") != "BUTTON"
+
+        input_el = page.locator("[data-chat-input]")
+        assert input_el.get_attribute("placeholder") == "Спросите…"
+        page.locator("[data-chat-quota]").wait_for(state="visible", timeout=10000)
+        assert "30 из 30" in page.locator("[data-chat-quota]").inner_text()
+
+        side_btn = page.locator('[data-chat-action="side"]')
+        if width >= 1024:
+            assert side_btn.is_visible()
+        else:
+            assert not side_btn.is_visible()
+        assert not _has_horizontal_scroll(page)
+
+        # 2. Ask a question matching sample_utf8.txt -> streamed answer + source card + URL change.
+        input_el.fill("К кому обратиться по контактам поддержки?")
+        input_el.press("Enter")
+
+        source_card = page.locator("#chat-full-root .src").first
+        source_card.wait_for(state="visible", timeout=15000)
+        assert "sample_utf8.txt" in source_card.inner_text()
+        assert CHAT_URL_RE.search(page.url) is not None
+        chat_id = page.url.rsplit("/", 1)[-1]
+
+        status_text = page.locator("#chat-full-root .chat-status").first.inner_text()
+        assert "Искал в 1 файле" in status_text
+        assert page.locator("#chat-full-root button.ref[data-citation-pos='1']").is_visible()
+        assert input_el.get_attribute("placeholder") == "Спросите ещё"
+        page.wait_for_function(
+            "() => (document.querySelector('[data-chat-quota]')?.textContent || '')"
+            ".includes('29 из 30')",
+            timeout=10000,
+        )
+
+        # 3. Ask a question not in files -> framed "В ваших файлах этого нет."
+        input_el.fill("Какой штраф за просрочку квантового реактора?")
+        input_el.press("Enter")
+        none_box = page.locator("#chat-full-root .none")
+        none_box.wait_for(state="visible", timeout=15000)
+        assert "В ваших файлах этого нет." in none_box.inner_text()
+        assert not _has_horizontal_scroll(page)
+
+        # Screenshots of chat with answer (light & dark).
+        _set_theme(page, "light")
+        page.screenshot(path=str(SCREENSHOTS_DIR / f"chat-answer-{width}-light.png"))
+        _set_theme(page, "dark")
+        page.screenshot(path=str(SCREENSHOTS_DIR / f"chat-answer-{width}-dark.png"))
+        _set_theme(page, "light")
+
+        # 4. Click source card -> viewer opens with highlighted quote.
+        source_card.click()
+        page.wait_for_url(re.compile(rf"/files/{re.escape(file_id)}\?"), timeout=10000)
+        page.locator("mark.hl").first.wait_for(state="visible", timeout=10000)
+        assert not _has_horizontal_scroll(page)
+
+        if width >= 1024:
+            # Desktop: 420px side chat panel on the right with highlighted active source card.
+            panel = page.locator("#chat-side-panel")
+            panel.wait_for(state="visible", timeout=10000)
+            active_src = panel.locator(".src.on")
+            active_src.wait_for(state="visible", timeout=10000)
+            panel_width = panel.evaluate("el => Math.round(el.getBoundingClientRect().width)")
+            assert 418 <= panel_width <= 422
+
+            _set_theme(page, "light")
+            page.screenshot(path=str(SCREENSHOTS_DIR / f"viewer-chat-{width}-light.png"))
+            _set_theme(page, "dark")
+            page.screenshot(path=str(SCREENSHOTS_DIR / f"viewer-chat-{width}-dark.png"))
+            _set_theme(page, "light")
+
+            # Panel stays visible when navigating to /files until closed via ×.
+            page.goto(f"{live_server_url}/files")
+            panel.wait_for(state="visible", timeout=10000)
+            panel.locator('[data-chat-action="close"]').click()
+            panel.wait_for(state="hidden", timeout=5000)
+
+            # Open saved chat by URL and verify "Сбоку" moves it back into side panel.
+            page.goto(f"{live_server_url}/chat/{chat_id}")
+            page.locator("#chat-full-root .src").first.wait_for(state="visible", timeout=10000)
+            page.locator('[data-chat-action="side"]').click()
+            page.wait_for_url(re.compile(r"/$|/files"), timeout=10000)
+            page.locator("#chat-side-panel").wait_for(state="visible", timeout=10000)
+            page.locator("#chat-side-panel .src").first.wait_for(state="visible", timeout=10000)
+        else:
+            # Mobile: no side panel; screenshots + back arrow returns to /chat/{chat_id}.
+            assert not page.locator("#chat-side-panel").is_visible()
+            _set_theme(page, "light")
+            page.screenshot(path=str(SCREENSHOTS_DIR / f"viewer-chat-{width}-light.png"))
+            _set_theme(page, "dark")
+            page.screenshot(path=str(SCREENSHOTS_DIR / f"viewer-chat-{width}-dark.png"))
+            _set_theme(page, "light")
+
+            page.locator("#viewer-back").click()
+            page.wait_for_url(re.compile(rf"/chat/{re.escape(chat_id)}$"), timeout=10000)
+            page.locator("#chat-full-root .src").first.wait_for(state="visible", timeout=10000)
+
+    run_in_playwright(_scenario)
+
+
+def test_chat_stop_errors_saved_and_foreign_404(
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    live_fake_llm: FakeLLMProvider,
+    run_in_playwright: PlaywrightRunner,
+) -> None:
+    email_a = f"chat-err-a-{uuid4().hex[:8]}@example.com"
+    email_b = f"chat-err-b-{uuid4().hex[:8]}@example.com"
+    live_fake_llm.reset()
+    live_fake_llm.mode = "search"
+
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": 1440, "height": 900})
+        user_a_id = _login_fresh_user(page, live_server_url, live_fake_auth, email_a)
+        _upload_and_wait_ready(page, live_server_url, FILES_DIR / "sample_utf8.txt")
+
+        # 1. Test "Стоп" aborting an in-flight delayed response.
+        page.goto(f"{live_server_url}/chat")
+        live_fake_llm.set_steps(
+            [FakeLLMStep(text_chunks=("Очень долгий ответ",), delay_seconds=4.0)]
+        )
+        input_el = page.locator("[data-chat-input]")
+        send_btn = page.locator("[data-chat-send]")
+        input_el.fill("Вопрос для отмены")
+        input_el.press("Enter")
+
+        page.wait_for_function(
+            "() => document.querySelector('[data-chat-send]')"
+            "?.getAttribute('data-state') === 'stop'",
+            timeout=5000,
+        )
+        send_btn.click()
+        page.wait_for_function(
+            "() => document.querySelector('[data-chat-send]')"
+            "?.getAttribute('data-state') === 'send'",
+            timeout=5000,
+        )
+        # Allow server disconnect poller (~100ms) + rollback to release concurrency guard.
+        page.wait_for_timeout(300)
+        live_fake_llm.reset()
+        live_fake_llm.mode = "search"
+        assert page.locator("#chat-full-root .chat-err").count() == 0
+
+        # 2. Retryable error (MODELS_OVERLOADED): error + "Повторить", question kept.
+        live_fake_llm.set_steps([FakeLLMStep(error_code=LLMErrorCode.MODELS_OVERLOADED)])
+        question_retry = "Контакты поддержки"
+        input_el.fill(question_retry)
+        input_el.press("Enter")
+
+        err_box = page.locator("#chat-full-root .chat-err")
+        err_box.wait_for(state="visible", timeout=10000)
+        assert "перегружены" in err_box.inner_text()
+        retry_btn = err_box.locator(".btn-retry")
+        assert retry_btn.is_visible()
+        assert input_el.input_value() == question_retry
+
+        # Clicking "Повторить" succeeds via search mode and creates saved chat.
+        retry_btn.click()
+        page.locator("#chat-full-root .src").first.wait_for(state="visible", timeout=15000)
+        assert CHAT_URL_RE.search(page.url) is not None
+        saved_chat_id = page.url.rsplit("/", 1)[-1]
+
+        # 3. Test daily limit (429): shows error WITHOUT "Повторить", preserves question.
+        _seed_daily_usage_rows(user_a_id, settings.CHAT_DAILY_LIMIT)
+        limit_question = "Вопрос сверх лимита"
+        input_el.fill(limit_question)
+        input_el.press("Enter")
+
+        limit_err = page.locator("#chat-full-root .chat-err")
+        limit_err.wait_for(state="visible", timeout=10000)
+        assert "Лимит на сегодня исчерпан" in limit_err.inner_text()
+        assert limit_err.locator(".btn-retry").count() == 0
+        assert input_el.input_value() == limit_question
+
+        # 4. Opening saved chat directly by URL loads messages from GET /api/chats/{id}.
+        page.goto(f"{live_server_url}/chat/{saved_chat_id}")
+        page.locator("#chat-full-root .src").first.wait_for(state="visible", timeout=10000)
+        assert "sample_utf8.txt" in page.locator("#chat-full-root .src").first.inner_text()
+
+        # 5. Foreign chat returns 404 with styled page.
+        _login_fresh_user(page, live_server_url, live_fake_auth, email_b)
+        response = page.goto(f"{live_server_url}/chat/{saved_chat_id}")
+        assert response is not None
+        assert response.status == 404
+        assert "Чат не найден" in page.locator(".not-found-title").inner_text()
+
+    run_in_playwright(_scenario)

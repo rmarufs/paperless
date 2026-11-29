@@ -18,7 +18,7 @@ def create_llm_provider(app_settings: Settings) -> LLMProvider:
         if app_settings.ENV == "production":
             msg = "FakeLLMProvider is forbidden when ENV is 'production'."
             raise ValueError(msg)
-        return FakeLLMProvider()
+        return FakeLLMProvider(mode=app_settings.FAKE_LLM_MODE)
     return OpenRouterProvider(
         api_key=app_settings.OPENROUTER_API_KEY,
         models=app_settings.llm_model_list,
