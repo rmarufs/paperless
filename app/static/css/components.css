@@ -1,0 +1,336 @@
+/* 1. Кнопка (мягкая, высота 44 px, шрифт 500) */
+.btn {
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  font-weight: 500;
+  font-size: 14.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  cursor: pointer;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.btn.soft {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  box-shadow: none;
+}
+
+/* 2. Круглая кнопка-иконка */
+.rb,
+.back,
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.rb svg,
+.back svg,
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.send {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.send.off {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+}
+
+.send svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* 3. Чип-фильтр (обычный и активный) */
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.chip.on {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  border-color: transparent;
+  font-weight: 500;
+}
+
+/* 4. Поле ввода (круглое, как поле чата в макете) */
+.ask .box,
+.ask-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 5px 5px 18px;
+  min-height: 50px;
+  box-shadow: var(--shadow);
+  width: 100%;
+}
+
+.ask .ph,
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.ask .ph,
+.ask-input::placeholder {
+  color: var(--muted);
+}
+
+.in,
+.input {
+  height: 46px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  font-size: 14.5px;
+  outline: 0;
+}
+
+.in:focus,
+.input:focus,
+.in.focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 5. Карточка */
+.card {
+  background: var(--surface);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+}
+
+.card-pad {
+  padding: 16px 18px;
+}
+
+/* 6. Кружок формата файла (PDF, DOC, DOCX, TXT, XLS, XLSX, CSV) */
+.fmt {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+
+.fmt.big {
+  width: 48px;
+  height: 48px;
+  font-size: 10.5px;
+}
+
+/* 7. Значок статуса (готов, обрабатывается, ошибка) */
+.st {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.st.ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.st.wait {
+  color: var(--wait);
+  background: var(--wait-soft);
+}
+
+.st.err {
+  color: var(--err);
+  background: var(--err-soft);
+}
+
+/* 8. Переключатель разделов ПК */
+.tabs {
+  display: inline-flex;
+  gap: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px;
+}
+
+.tabs a,
+.tabs span {
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 500;
+  height: 34px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tabs a.on,
+.tabs span.on {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+}
+
+/* Витрина компонентов /_ui */
+.ui-showcase {
+  max-width: 1280px;
+}
+
+.ui-themes {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+
+.ui-theme-panel {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ui-theme-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ui-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ui-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ui-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ui-card-sample {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.ui-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ui-card-fn {
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-card-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (min-width: 900px) {
+  .ui-themes {
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+  }
+
+  .ui-theme-panel {
+    padding: 24px;
+  }
+}

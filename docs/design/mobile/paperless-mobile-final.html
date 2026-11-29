@@ -1,0 +1,370 @@
+<title>Paperless: мобильные экраны</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=PT+Serif:wght@400;700&display=swap">
+<style>
+/* Layout: витрина из телефонов 360×740 в два ряда, под ними легенда палитры. */
+:root{
+  --page:#ECEEF2; --page-fg:#1E2A3D; --page-muted:#5A6478; --frame:#15181E;
+
+  /* Палитра приложения «Чернила и бумага» v2, светлая */
+  --a-bg:#FBFAF6; --a-surface:#FFFFFF; --a-ink:#1E2A3D; --a-muted:#5A6478; --a-line:#E9E6DE;
+  --a-accent:#6B7A44; --a-accent-ink:#FFFFFF; --a-accent-soft:#EFF1E6; --a-on-soft:#56633A;
+  --a-hl:#FBE7A1; --a-ok:#1E8A72; --a-ok-soft:#E0F2EE; --a-wait:#D38A0C; --a-wait-soft:#FCF0D9; --a-err:#B4443A; --a-err-soft:#F8E5E3;
+  --a-shadow:0 1px 2px rgba(30,42,61,.06),0 4px 14px rgba(30,42,61,.06);
+
+  --f-ui:"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-doc:"PT Serif", Georgia, "Times New Roman", serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--page:#0B0D10;--page-fg:#ECEEF2;--page-muted:#9198A5;--frame:#2A2E36;color-scheme:dark}}
+:root[data-theme="dark"]{--page:#0B0D10;--page-fg:#ECEEF2;--page-muted:#9198A5;--frame:#2A2E36;color-scheme:dark}
+
+body{background:var(--page);color:var(--page-fg);font-family:var(--f-ui);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px 48px}
+.wrap{max-width:1600px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+.intro h1{font-size:22px;font-weight:600;margin:0 0 6px;text-wrap:balance}
+.intro p{margin:0;color:var(--page-muted);font-size:14px;max-width:72ch;line-height:1.5}
+
+.row{display:flex;flex-wrap:wrap;gap:28px;justify-content:center}
+.shot{display:flex;flex-direction:column;gap:10px;align-items:center}
+.cap{font-size:13px;color:var(--page-muted);text-align:center;max-width:340px;line-height:1.4}
+.cap b{color:var(--page-fg);font-weight:600;display:block;font-size:14px}
+
+.phone{width:360px;max-width:100%;height:740px;border-radius:46px;background:var(--frame);padding:9px;flex-shrink:0;box-shadow:0 18px 40px rgba(16,24,40,.18)}
+.phone.dark{
+  --a-bg:#000000; --a-surface:#0F1115; --a-ink:#ECEEF2; --a-muted:#9198A5; --a-line:#22262E;
+  --a-accent:#6B7A44; --a-accent-ink:#FFFFFF; --a-accent-soft:#1C2112; --a-on-soft:#DCE3C8;
+  --a-hl:#5A4A1C; --a-ok:#4CC5A6; --a-ok-soft:#0E2822; --a-wait:#F2B544; --a-wait-soft:#2E220A; --a-err:#E07A70; --a-err-soft:#2E1513;
+  --a-shadow:none;
+}
+.scr{height:100%;border-radius:37px;overflow:hidden;background:var(--a-bg);color:var(--a-ink);display:flex;flex-direction:column;font-size:15px;position:relative}
+.sb{height:34px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font-size:13px;font-weight:600}
+.sb i{width:56px;height:14px;border-radius:7px;background:var(--a-ink);opacity:.85}
+
+.hd{height:56px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 20px}
+.word{font-weight:600;font-size:21px;letter-spacing:-.02em;color:var(--a-ink)}
+.word span{color:var(--a-accent)}
+.tools{display:flex;gap:8px;align-items:center}
+.rb{width:36px;height:36px;border-radius:50%;background:var(--a-accent-soft);color:var(--a-on-soft);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;letter-spacing:.02em}
+.rb svg{width:16px;height:16px}
+
+.nav{height:64px;flex-shrink:0;display:flex;gap:8px;align-items:center;padding:0 16px 10px;border-top:1px solid var(--a-line);background:var(--a-surface)}
+.nav span{flex:1;height:40px;border-radius:20px;display:flex;align-items:center;justify-content:center;color:var(--a-muted)}
+.nav span svg{width:23px;height:23px}
+.nav span.on{background:var(--a-accent-soft);color:var(--a-on-soft)}
+
+.body{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;position:relative}
+
+.home{flex:1;overflow:hidden;padding:4px 16px 16px;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--a-surface);border-radius:22px;box-shadow:var(--a-shadow);border:1px solid var(--a-line)}
+.store{padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.store .top{display:flex;justify-content:space-between;align-items:baseline}
+.store .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.store .big small{font-size:14px;font-weight:500;color:var(--a-muted)}
+.store .lbl{font-size:12.5px;color:var(--a-muted)}
+.bar{height:8px;border-radius:4px;background:var(--a-accent-soft);overflow:hidden}
+.bar i{display:block;height:100%;width:37%;border-radius:4px;background:var(--a-accent)}
+.store .row2{display:flex;gap:8px;flex-wrap:wrap}
+.tag{height:26px;padding:0 9px;border-radius:13px;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px}
+.tag::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.tag.ok{background:var(--a-ok-soft);color:var(--a-ok)} .tag.wait{background:var(--a-wait-soft);color:var(--a-wait)} .tag.err{background:var(--a-err-soft);color:var(--a-err)}
+.att{display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;background:var(--a-err-soft);border-radius:22px}
+.att .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:13.5px;line-height:1.35}
+.att .tx b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att .tx small{font-size:12px;color:var(--a-err)}
+.att .go{height:32px;padding:0 14px;border-radius:16px;background:var(--a-surface);color:var(--a-ink);font-size:12.5px;font-weight:600;display:flex;align-items:center;flex-shrink:0}
+.cols{display:flex;gap:8px}
+.col{flex:1;min-width:0;padding:12px 11px;display:flex;flex-direction:column;gap:2px}
+.col b{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.col small{font-size:12px;color:var(--a-muted);font-variant-numeric:tabular-nums}
+.sec{display:flex;flex-direction:column;gap:8px}
+.sec h4{margin:0 4px;font-size:13px;font-weight:600;color:var(--a-muted);display:flex;justify-content:space-between}
+.sec h4 span{color:var(--a-accent);font-weight:500}
+.rec{padding:4px 0}
+.rec .it{border-bottom:1px solid var(--a-line)}
+.rec .it:last-child{border-bottom:0}
+.ch{display:flex;flex-direction:column;gap:2px;padding:11px 16px;border-bottom:1px solid var(--a-line)}
+.ch:last-child{border-bottom:0}
+.ch .fn{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .sub{font-size:12px;color:var(--a-muted)}
+.sec h4 em{font-style:normal;font-weight:500;color:var(--a-muted);font-variant-numeric:tabular-nums}
+.qs{display:flex;flex-direction:column;gap:8px}
+.qrow{background:var(--a-surface);border:1px solid var(--a-line);border-radius:18px;padding:10px 14px;font-size:13.5px;line-height:1.4;display:flex;flex-direction:column;gap:2px}
+.qrow small{color:var(--a-muted);font-size:12px}
+.fab{position:absolute;right:18px;bottom:16px;width:54px;height:54px;border-radius:50%;background:var(--a-accent);color:var(--a-accent-ink);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(107,122,68,.28)}
+.phone.dark .fab{box-shadow:0 6px 22px rgba(107,122,68,.45)}
+.fab svg{width:24px;height:24px}
+
+.chd{height:56px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px 0 12px;border-bottom:1px solid var(--a-line)}
+.chd .tt{flex:1;min-width:0;display:flex;flex-direction:column}
+.chd .t1{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chd .t2{font-size:12px;color:var(--a-muted)}
+.back{width:36px;height:36px;border-radius:50%;background:var(--a-accent-soft);color:var(--a-on-soft);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.back svg{width:16px;height:16px}
+.ask{flex-shrink:0;padding:10px 14px 14px}
+.ask .box{display:flex;align-items:center;gap:8px;background:var(--a-surface);border:1px solid var(--a-line);border-radius:999px;padding:5px 5px 5px 18px;min-height:50px;box-shadow:var(--a-shadow)}
+.ask .ph{flex:1;color:var(--a-muted);font-size:15px}
+.send{width:38px;height:38px;border-radius:50%;background:var(--a-accent);color:var(--a-accent-ink);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.send.off{background:var(--a-accent-soft);color:var(--a-on-soft)}
+.send svg{width:17px;height:17px}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0 32px;text-align:center}
+.empty .t{font-size:15px;font-weight:500}
+.empty .s{font-size:13px;color:var(--a-muted)}
+.ex1{margin-top:14px;font-size:13px;color:var(--a-muted);font-style:italic}
+.ex{display:flex;flex-direction:column;gap:8px;align-items:center;margin-top:14px}
+.ex span{padding:8px 14px;border-radius:18px;border:1px solid var(--a-line);background:var(--a-surface);font-size:13.5px;color:var(--a-ink)}
+.msgs{flex:1;padding:16px 16px 4px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.q{align-self:flex-end;max-width:84%;background:var(--a-accent-soft);color:var(--a-ink);padding:11px 16px;border-radius:22px;font-size:14.5px;line-height:1.42}
+.status{font-size:12.5px;color:var(--a-muted);display:flex;align-items:center;gap:7px}
+.status .dot{width:6px;height:6px;border-radius:50%;background:var(--a-ok)}
+.a{font-size:14.5px;line-height:1.5;display:flex;flex-direction:column;gap:8px}
+.a p{margin:0}
+.ref{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--a-accent-soft);color:var(--a-on-soft);font-size:11px;font-weight:700;vertical-align:1px;margin-left:3px}
+.srcs{display:flex;flex-direction:column;gap:6px;margin-top:2px}
+.src{display:flex;gap:10px;align-items:center;border:1px solid var(--a-line);background:var(--a-surface);border-radius:18px;padding:9px 12px}
+.src .n{font-size:11px;font-weight:700;color:var(--a-on-soft);background:var(--a-accent-soft);border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.src .tx{min-width:0;display:flex;flex-direction:column}
+.src .fn{font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src .loc{font-size:12px;color:var(--a-muted);font-variant-numeric:tabular-nums}
+.none{font-size:14.5px;line-height:1.5;background:var(--a-surface);border:1px solid var(--a-line);border-radius:18px;padding:9px 14px;align-self:flex-start}
+
+.doc{flex:1;overflow:hidden;padding:18px 22px;background:var(--a-surface);font-family:var(--f-doc);font-size:15px;line-height:1.6;display:flex;flex-direction:column;gap:10px}
+.doc h3{font-size:16px;margin:4px 0 0;font-weight:700}
+.doc p{margin:0}
+.doc .pg{font-family:var(--f-ui);font-size:11.5px;color:var(--a-muted);display:flex;align-items:center;gap:10px;letter-spacing:.04em}
+.doc .pg::before,.doc .pg::after{content:"";flex:1;height:1px;background:var(--a-line)}
+.doc mark{background:var(--a-hl);color:inherit;padding:1px 2px;border-radius:4px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.doc .img{font-family:var(--f-ui);font-size:12px;color:var(--a-muted);border:1px dashed var(--a-line);border-radius:999px;padding:5px 12px;align-self:flex-start}
+.docbar{flex-shrink:0;height:58px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 14px 6px;border-top:1px solid var(--a-line);background:var(--a-surface);font-size:13px}
+.docbar .ctr{font-weight:500;font-variant-numeric:tabular-nums;padding-left:6px}
+.btn-s{height:36px;padding:0 16px;border-radius:18px;background:var(--a-accent-soft);color:var(--a-on-soft);font-weight:600;display:flex;align-items:center}
+
+.files{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.ftop{padding:4px 16px 10px;display:flex;flex-direction:column;gap:12px}
+.search{height:46px;border:1px solid var(--a-line);border-radius:999px;background:var(--a-surface);display:flex;align-items:center;gap:10px;padding:0 16px;color:var(--a-muted);font-size:14.5px;box-shadow:var(--a-shadow)}
+.search svg{width:17px;height:17px}
+.chips{display:flex;gap:6px;overflow:hidden}
+.chip{height:32px;padding:0 14px;border-radius:16px;border:1px solid var(--a-line);font-size:13px;display:flex;align-items:center;white-space:nowrap;background:var(--a-surface)}
+.chip.on{background:var(--a-accent-soft);color:var(--a-on-soft);border-color:transparent;font-weight:500}
+.meta{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--a-muted);font-variant-numeric:tabular-nums;padding:0 4px}
+.list{flex:0 1 auto;overflow:hidden;margin:0 12px;padding:2px 0}
+.it{display:flex;align-items:center;gap:12px;padding:10px 14px}
+.list .it{border-bottom:1px solid var(--a-line)}
+.fmt{width:40px;height:40px;border-radius:50%;background:var(--a-accent-soft);color:var(--a-on-soft);font-size:9.5px;font-weight:700;display:flex;align-items:center;justify-content:center;letter-spacing:.03em;flex-shrink:0}
+.it .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.it .fn{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .sub{font-size:12px;color:var(--a-muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .sub.err{color:var(--a-err)}
+.st{height:24px;padding:0 9px;border-radius:12px;font-size:11.5px;font-weight:600;display:flex;align-items:center;white-space:nowrap;flex-shrink:0}
+.st.ok{color:var(--a-ok);background:var(--a-ok-soft)} .st.wait{color:var(--a-wait);background:var(--a-wait-soft)} .st.err{color:var(--a-err);background:var(--a-err-soft)}
+.upl{flex-shrink:0;margin-top:auto;padding:10px 16px 12px}
+.btn{height:44px;border-radius:999px;background:var(--a-accent-soft);color:var(--a-on-soft);font-weight:500;font-size:14.5px;display:flex;align-items:center;justify-content:center;gap:8px}
+.btn.soft{background:var(--a-accent-soft);color:var(--a-on-soft);box-shadow:none}
+.hint{font-size:11.5px;color:var(--a-muted);text-align:center;margin-top:6px}
+
+.auth{flex:1;display:flex;flex-direction:column;padding:14px 24px 20px;gap:14px}
+.auth h2{font-size:22px;font-weight:600;margin:8px 0 0;letter-spacing:-.015em}
+.auth .lead{font-size:13.5px;color:var(--a-muted);margin:-6px 0 6px;line-height:1.45}
+.seg{display:flex;background:var(--a-accent-soft);border-radius:999px;padding:4px;gap:4px}
+.seg span{flex:1;height:34px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-size:13.5px;font-weight:500;color:var(--a-on-soft)}
+.seg span.on{background:var(--a-surface);color:var(--a-ink);font-weight:500;box-shadow:0 1px 3px rgba(30,42,61,.12)}
+.fld{display:flex;flex-direction:column;gap:5px}
+.fld label{font-size:12.5px;color:var(--a-muted);font-weight:500;padding-left:14px}
+.fld .in{height:46px;border:1px solid var(--a-line);border-radius:999px;background:var(--a-surface);display:flex;align-items:center;padding:0 16px;font-size:14.5px}
+.fld .in.focus{border-color:var(--a-accent);box-shadow:0 0 0 3px var(--a-accent-soft)}
+.fld .in.ph{color:var(--a-muted)}
+.two{display:flex;gap:10px}.two .fld{flex:1;min-width:0}
+.link{font-size:13.5px;color:var(--a-accent);font-weight:500;padding-left:14px}
+.foot{margin-top:auto;font-size:13px;color:var(--a-muted);text-align:center}
+.foot .link{padding:0}
+
+.legend{display:flex;flex-direction:column;gap:12px}
+.legend h2{font-size:16px;font-weight:600;margin:0}
+.legend p{margin:0;font-size:13px;color:var(--page-muted)}
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.s{display:flex;gap:10px;align-items:center;font-size:13px;line-height:1.35}
+.s i{width:36px;height:36px;border-radius:50%;flex-shrink:0;border:1px solid rgba(127,127,127,.3);background:var(--c);position:relative;overflow:hidden}
+.s i::after{content:"";position:absolute;inset:0 0 0 50%;background:var(--d)}
+.s small{display:block;color:var(--page-muted)}
+</style>
+
+<div class="wrap">
+  <div class="intro">
+    <h1>Paperless, мобильный режим, версия 6</h1>
+    <p>Внизу две иконки: файлы слева, главная справа. Чат открывается круглой кнопкой на главной. Оливка одна для обеих тем, тёмная тема на чистом чёрном для OLED и AMOLED. Все данные на экранах примерные.</p>
+  </div>
+
+  <div class="row">
+
+    <div class="shot" id="s-home">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="hd"><div class="word">Paper<span>less</span></div>
+          <div class="tools"><span class="rb">RU</span><span class="rb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></span></div></div>
+        <div class="body">
+          <div class="home">
+            <div class="chips"><span class="chip on">Все</span><span class="chip">Договоры</span><span class="chip">Сотрудники</span><span class="chip">Личное</span></div>
+            <div class="sec"><h4>Недавние файлы</h4><div class="card rec"><div class="it"><span class="fmt">PDF</span><span class="tx"><span class="fn">Договор поставки №45.pdf</span><span class="sub">Открыт из чата · 15:42</span></span></div><div class="it"><span class="fmt">XLSX</span><span class="tx"><span class="fn">Сотрудники.xlsx</span><span class="sub">Открыт из чата · 15:40</span></span></div></div></div>
+            <div class="sec"><h4>Чаты <em>5 из 14</em></h4><div class="card rec"><div class="ch"><span class="fn">Иванов в договоре</span><span class="sub">2 источника · сегодня, 15:40</span></div><div class="ch"><span class="fn">Срок оплаты по договору №45</span><span class="sub">1 источник · вчера</span></div><div class="ch"><span class="fn">Платежи за октябрь</span><span class="sub">3 источника · 26 нояб.</span></div><div class="ch"><span class="fn">Договоры, которые истекают в декабре</span><span class="sub">2 источника · 24 нояб.</span></div></div></div>
+          </div>
+          <span class="fab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 11.5C4 7.4 7.6 4.5 12 4.5s8 2.9 8 7-3.6 7-8 7c-1 0-2-.15-2.9-.43L5 19.5l1.2-3.3C4.8 15 4 13.3 4 11.5Z"/></svg></span>
+        </div>
+        <div class="nav"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h6"/></svg></span><span class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1Z"/></svg></span></div>
+      </div></div>
+      <div class="cap"><b>Главная</b>Фильтр по коллекциям, 2 последних файла, под ними сохранённые чаты (до 14). Чат открывает кнопка справа внизу.</div>
+    </div>
+
+    <div class="shot" id="s-chat-empty">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="chd"><span class="back"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></span><span class="tt"><span class="t1">Новый чат</span><span class="t2">Ответы по 37 файлам</span></span></div>
+        <div class="body">
+          <div class="empty"><div class="t">Задайте вопрос по своим файлам</div><div class="s">Каждый ответ со ссылкой на источник</div><div class="ex1">Например:<br>«Какие оценки у студента Саламова за семестр?»</div></div>
+          <div class="ask"><div class="box"><span class="ph">Спросите о документах</span><span class="send off"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></span></div></div>
+        </div>
+      </div></div>
+      <div class="cap"><b>Чат, новый</b>Одна строка с примером вопроса, просто подсказка, не кнопка. Назад круглой стрелкой.</div>
+    </div>
+
+    <div class="shot" id="s-chat-answer">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="chd"><span class="back"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></span><span class="tt"><span class="t1">Иванов в договоре</span><span class="t2">Сегодня, 15:40</span></span></div>
+        <div class="body">
+          <div class="msgs">
+            <div class="q">Найди Иванова в таблице сотрудников и покажи, что о нём сказано в договоре</div>
+            <div class="status"><span class="dot"></span>Искал в 2 файлах</div>
+            <div class="a">
+              <p>Иванов Сергей Петрович, менеджер по закупкам, табельный № 0147<span class="ref">1</span></p>
+              <p>В договоре поставки №45 он отвечает за приёмку товара. Оплата в течение 10 банковских дней после подписания акта<span class="ref">2</span></p>
+              <div class="srcs">
+                <div class="src"><span class="n">1</span><span class="tx"><span class="fn">Сотрудники.xlsx</span><span class="loc">Лист «Октябрь» · A14:F14</span></span></div>
+                <div class="src"><span class="n">2</span><span class="tx"><span class="fn">Договор поставки №45.pdf</span><span class="loc">Стр. 12</span></span></div>
+              </div>
+            </div>
+            <div class="q">А штраф за просрочку?</div>
+            <div class="none">В ваших файлах этого нет.</div>
+          </div>
+          <div class="ask"><div class="box"><span class="ph">Спросите ещё</span><span class="send off"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></span></div></div>
+        </div>
+      </div></div>
+      <div class="cap"><b>Чат с ответом</b>Сообщение пользователя в мягком оливковом пузыре. Номер у утверждения ведёт к карточке источника.</div>
+    </div>
+
+    <div class="shot" id="s-viewer">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="chd"><span class="back"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg></span><span class="tt"><span class="t1">Договор поставки №45.pdf</span><span class="t2">Стр. 12 из 18</span></span></div>
+        <div class="doc">
+          <div class="pg">СТР. 12</div>
+          <h3>5. Порядок приёмки и оплаты</h3>
+          <p>5.1. Приёмка товара осуществляется на складе Покупателя в присутствии представителя Поставщика.</p>
+          <p><mark>5.2. Ответственным за приёмку со стороны Покупателя назначается менеджер по закупкам Иванов С. П.</mark></p>
+          <p><mark>5.3. Покупатель оплачивает товар в течение 10 (десяти) банковских дней с даты подписания акта приёмки.</mark></p>
+          <div class="img">Изображение</div>
+          <p>5.4. Датой оплаты считается дата списания денежных средств с расчётного счёта Покупателя.</p>
+          <h3>6. Ответственность сторон</h3>
+          <p>6.1. За нарушение сроков поставки Поставщик уплачивает…</p>
+        </div>
+        <div class="docbar"><span class="ctr">Фрагмент 1 из 1</span><span class="btn-s">Оглавление</span></div>
+      </div></div>
+      <div class="cap"><b>Просмотр источника</b>Открывается сразу на нужной странице, цитата подсвечена маркером.</div>
+    </div>
+
+    <div class="shot" id="s-files">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="hd"><div class="word">Paper<span>less</span></div>
+          <div class="tools"><span class="rb">RU</span><span class="rb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></span></div></div>
+        <div class="files">
+          <div class="ftop">
+            <div class="search"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>Поиск по названию</div>
+            <div class="chips"><span class="chip on">Все</span><span class="chip">Личное</span><span class="chip">Договоры</span><span class="chip">Сотрудники</span></div>
+            <div class="meta"><span>37 из 100 файлов</span><span>По дате</span></div>
+          </div>
+          <div class="card list">
+            <div class="it"><span class="fmt">PDF</span><span class="tx"><span class="fn">Договор поставки №45.pdf</span><span class="sub">Договоры · 28 нояб.</span></span><span class="st ok">Готов</span></div>
+            <div class="it"><span class="fmt">XLSX</span><span class="tx"><span class="fn">Сотрудники.xlsx</span><span class="sub">Сотрудники · 27 нояб.</span></span><span class="st ok">Готов</span></div>
+            <div class="it"><span class="fmt">DOCX</span><span class="tx"><span class="fn">Акт приёмки октябрь.docx</span><span class="sub">Договоры · сейчас</span></span><span class="st wait">Обработка</span></div>
+            <div class="it"><span class="fmt">PDF</span><span class="tx"><span class="fn">Скан паспорта.pdf</span><span class="sub err">В файле нет текста</span></span><span class="st err">Ошибка</span></div>
+            <div class="it"><span class="fmt">CSV</span><span class="tx"><span class="fn">Платежи 2026.csv</span><span class="sub">Личное · 21 нояб.</span></span><span class="st ok">Готов</span></div>
+          </div>
+          <div class="upl"><div class="btn soft">+ Загрузить файл</div><div class="hint">PDF, DOC, DOCX, TXT, XLS, XLSX, CSV · до 5 МБ</div></div>
+        </div>
+        <div class="nav"><span class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h6"/></svg></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1Z"/></svg></span></div>
+      </div></div>
+      <div class="cap"><b>Файлы</b>Поиск по названию, коллекции, статус в капсуле. Кнопка загрузки мягкая, не кричит.</div>
+    </div>
+
+    <div class="shot" id="s-login">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="hd"><div class="word">Paper<span>less</span></div>
+          <div class="tools"><span class="rb">RU</span><span class="rb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></span></div></div>
+        <div class="auth">
+          <div class="seg"><span class="on">Вход</span><span>Регистрация</span></div>
+          <h2>Вход в Paperless</h2>
+          <p class="lead">Ваши документы и чат по ним.</p>
+          <div class="fld"><label>Email</label><div class="in">a.petrova@mail.ru</div></div>
+          <div class="fld"><label>Пароль</label><div class="in focus">••••••••••</div></div>
+          <span class="link">Забыли пароль?</span>
+          <div class="btn">Войти</div>
+          <div class="foot">Нет аккаунта? <span class="link">Зарегистрироваться</span></div>
+        </div>
+      </div></div>
+      <div class="cap"><b>Вход</b>Кнопка «Войти» с мягкой заливкой, без тяжёлого сплошного цвета.</div>
+    </div>
+
+    <div class="shot" id="s-signup">
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="hd"><div class="word">Paper<span>less</span></div>
+          <div class="tools"><span class="rb">RU</span><span class="rb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></span></div></div>
+        <div class="auth">
+          <div class="seg"><span>Вход</span><span class="on">Регистрация</span></div>
+          <h2>Создать аккаунт</h2>
+          <div class="two"><div class="fld"><label>Имя</label><div class="in">Анна</div></div><div class="fld"><label>Фамилия</label><div class="in">Петрова</div></div></div>
+          <div class="fld"><label>Профессия</label><div class="in">Юрист</div></div>
+          <div class="fld"><label>Email</label><div class="in">a.petrova@mail.ru</div></div>
+          <div class="fld"><label>Пароль</label><div class="in ph">Не меньше 8 символов</div></div>
+          <div class="btn">Зарегистрироваться</div>
+          <div class="foot">После регистрации придёт письмо для подтверждения почты.</div>
+        </div>
+      </div></div>
+      <div class="cap"><b>Регистрация</b>Имя, фамилия, профессия, email, пароль.</div>
+    </div>
+
+    <div class="shot" id="s-home-dark">
+      <div class="phone dark"><div class="scr">
+        <div class="sb"><span>9:41</span><i></i></div>
+        <div class="hd"><div class="word">Paper<span>less</span></div>
+          <div class="tools"><span class="rb">EN</span><span class="rb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></span></div></div>
+        <div class="body">
+          <div class="home">
+            <div class="chips"><span class="chip on">All</span><span class="chip">Contracts</span><span class="chip">Staff</span><span class="chip">Personal</span></div>
+            <div class="sec"><h4>Recent files</h4><div class="card rec"><div class="it"><span class="fmt">PDF</span><span class="tx"><span class="fn">Договор поставки №45.pdf</span><span class="sub">Opened from chat · 15:42</span></span></div><div class="it"><span class="fmt">XLSX</span><span class="tx"><span class="fn">Сотрудники.xlsx</span><span class="sub">Opened from chat · 15:40</span></span></div></div></div>
+            <div class="sec"><h4>Chats <em>3 of 14</em></h4><div class="card rec"><div class="ch"><span class="fn">Ivanov in the contract</span><span class="sub">2 sources · today, 15:40</span></div><div class="ch"><span class="fn">Payment term, contract No. 45</span><span class="sub">1 source · yesterday</span></div><div class="ch"><span class="fn">October payments</span><span class="sub">3 sources · Nov 26</span></div></div></div>
+          </div>
+          <span class="fab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 11.5C4 7.4 7.6 4.5 12 4.5s8 2.9 8 7-3.6 7-8 7c-1 0-2-.15-2.9-.43L5 19.5l1.2-3.3C4.8 15 4 13.3 4 11.5Z"/></svg></span>
+        </div>
+        <div class="nav"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h6"/></svg></span><span class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1Z"/></svg></span></div>
+      </div></div>
+      <div class="cap"><b>Тёмная тема, OLED</b>Фон чистый чёрный, оливка та же, что в светлой теме. Интерфейс на английском.</div>
+    </div>
+
+  </div>
+
+  <div class="legend">
+    <h2>Палитра «Оливка и бумага», версия 6</h2>
+    <p>Левая половина кружка для светлой темы, правая для тёмной.</p>
+    <div class="sw">
+      <div class="s"><i style="--c:#6B7A44;--d:#6B7A44"></i><div>Оливка<small>Кнопки, активный раздел, ссылки</small></div></div>
+      <div class="s"><i style="--c:#1E2A3D;--d:#ECEEF2"></i><div>Графит<small>Основной текст</small></div></div>
+      <div class="s"><i style="--c:#FBFAF6;--d:#000000"></i><div>Бумага и чёрный OLED<small>Фон экрана</small></div></div>
+      <div class="s"><i style="--c:#FBE7A1;--d:#5A4A1C"></i><div>Маркер<small>Подсветка цитаты</small></div></div>
+      <div class="s"><i style="--c:#1E8A72;--d:#4CC5A6"></i><div>Зелёный<small>Готов</small></div></div>
+      <div class="s"><i style="--c:#D38A0C;--d:#F2B544"></i><div>Янтарный<small>Обработка</small></div></div>
+      <div class="s"><i style="--c:#B4443A;--d:#E07A70"></i><div>Красный<small>Ошибка</small></div></div>
+    </div>
+  </div>
+</div>

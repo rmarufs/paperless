@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t("page.ui.title") }} — {{ t("brand.name") }}{% endblock %}
+
+{% macro render_components(theme_name, theme_title) %}
+<section class="ui-theme-panel" data-theme="{{ theme_name }}">
+  <h2 class="ui-theme-title">{{ theme_title }}</h2>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.tabs") }}</span>
+    <div class="ui-row">
+      <div class="tabs">
+        <span class="on">{{ t("nav.home") }}</span>
+        <span>{{ t("nav.files") }}</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.buttons") }}</span>
+    <div class="ui-row">
+      <button type="button" class="btn soft">{{ t("ui.btn.upload") }}</button>
+      <button type="button" class="btn">{{ t("ui.btn.login") }}</button>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.icon_buttons") }}</span>
+    <div class="ui-row">
+      <button type="button" class="rb" aria-label="{{ t('lang.toggle') }}">{{ t("lang.code") }}</button>
+      <button type="button" class="rb" aria-label="{{ t('theme.toggle_' ~ theme_name) }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <circle cx="8" cy="8" r="6"/>
+          <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/>
+        </svg>
+      </button>
+      <button type="button" class="back" aria-label="{{ t('ui.icon.back') }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3 5 8l5 5"/>
+        </svg>
+      </button>
+      <button type="button" class="send" aria-label="{{ t('ui.icon.send') }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>
+        </svg>
+      </button>
+      <button type="button" class="send off" aria-label="{{ t('ui.icon.send') }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.chips") }}</span>
+    <div class="chips">
+      <span class="chip on">{{ t("ui.chip.all") }}</span>
+      <span class="chip">{{ t("ui.chip.contracts") }}</span>
+      <span class="chip">{{ t("ui.chip.staff") }}</span>
+      <span class="chip">{{ t("ui.chip.personal") }}</span>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.input") }}</span>
+    <div class="ask-box">
+      <input
+        type="text"
+        class="ask-input"
+        placeholder="{{ t('ui.input.placeholder') }}"
+        aria-label="{{ t('ui.input.placeholder') }}"
+      >
+      <button type="button" class="send off" aria-label="{{ t('ui.icon.send') }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.card") }}</span>
+    <div class="card ui-card-sample">
+      <span class="fmt">PDF</span>
+      <span class="ui-card-text">
+        <span class="ui-card-fn">{{ t("ui.card.filename") }}</span>
+        <span class="ui-card-sub">{{ t("ui.card.subtitle") }}</span>
+      </span>
+      <span class="st ok">{{ t("status.ready") }}</span>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.formats") }}</span>
+    <div class="ui-row">
+      <span class="fmt">PDF</span>
+      <span class="fmt">DOC</span>
+      <span class="fmt">DOCX</span>
+      <span class="fmt">TXT</span>
+      <span class="fmt">XLS</span>
+      <span class="fmt">XLSX</span>
+      <span class="fmt">CSV</span>
+    </div>
+  </div>
+
+  <div class="ui-section">
+    <span class="ui-label">{{ t("ui.section.statuses") }}</span>
+    <div class="ui-row">
+      <span class="st ok">{{ t("status.ready") }}</span>
+      <span class="st wait">{{ t("status.processing") }}</span>
+      <span class="st err">{{ t("status.error") }}</span>
+    </div>
+  </div>
+</section>
+{% endmacro %}
+
+{% block content %}
+<div class="page-container ui-showcase">
+  <h1 class="page-title">{{ t("page.ui.title") }}</h1>
+  <div class="ui-themes">
+    {{ render_components("light", t("ui.theme.light")) }}
+    {{ render_components("dark", t("ui.theme.dark")) }}
+  </div>
+</div>
+{% endblock %}
