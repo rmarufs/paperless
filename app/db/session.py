@@ -34,6 +34,13 @@ async def get_db_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
+async def set_rls_user(session: AsyncSession, user_id: UUID) -> None:
+    await session.execute(
+        text("SELECT set_config('app.user_id', :user_id, true)"),
+        {"user_id": str(user_id)},
+    )
+
+
 @asynccontextmanager
 async def user_db_session(
     user_id: UUID,
@@ -41,10 +48,7 @@ async def user_db_session(
 ) -> AsyncIterator[AsyncSession]:
     factory = session_factory or async_session_maker
     async with factory() as session, session.begin():
-        await session.execute(
-            text("SELECT set_config('app.user_id', :user_id, true)"),
-            {"user_id": str(user_id)},
-        )
+        await set_rls_user(session, user_id)
         yield session
 
 

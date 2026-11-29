@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import settings
 from app.db.session import get_db_session
+from app.integrations.auth.fake import FakeAuthProvider
 from app.main import create_app
 
 type PlaywrightRunner = Callable[[Callable[[Page], None]], None]
@@ -116,7 +117,7 @@ async def app_session_maker(
 def _build_app_with_db_url(
     database_url: str,
     connect_timeout: float | None = None,
-) -> tuple[FastAPI, AsyncEngine]:
+) -> tuple[FastAPI, AsyncEngine, FakeAuthProvider]:
     test_engine = _create_app_role_engine(
         database_url,
         connect_timeout=connect_timeout,
@@ -131,22 +132,27 @@ def _build_app_with_db_url(
         async with session_maker() as session:
             yield session
 
-    application = create_app()
+    fake_auth = FakeAuthProvider()
+    application = create_app(auth_provider=fake_auth)
     application.dependency_overrides[get_db_session] = _override_get_db_session
-    return application, test_engine
+    return application, test_engine, fake_auth
 
 
 @pytest.fixture
 async def test_app(migrated_test_db: None) -> AsyncIterator[FastAPI]:
     _ = migrated_test_db
-    application, test_engine = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
-    yield application
-    await test_engine.dispose()
+    await _truncate_all_app_tables(settings.TEST_MIGRATION_DATABASE_URL)
+    application, test_engine, _ = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
+    try:
+        yield application
+    finally:
+        await test_engine.dispose()
+        await _truncate_all_app_tables(settings.TEST_MIGRATION_DATABASE_URL)
 
 
 @pytest.fixture
 async def unavailable_db_app() -> AsyncIterator[FastAPI]:
-    application, test_engine = _build_app_with_db_url(
+    application, test_engine, _ = _build_app_with_db_url(
         "postgresql+asyncpg://127.0.0.1:1/paperless_test",
         connect_timeout=0.2,
     )
@@ -165,7 +171,18 @@ def _get_free_port() -> int:
 def live_server_url(migrated_test_db: None) -> Iterator[str]:
     _ = migrated_test_db
     port = _get_free_port()
-    application, _ = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
+    base_url = f"http://127.0.0.1:{port}"
+    application, _, fake_auth = _build_app_with_db_url(settings.TEST_MIGRATION_DATABASE_URL)
+    application.state.custom_settings = settings.model_copy(
+        update={"APP_BASE_URL": base_url},
+    )
+    fake_auth.seed_confirmed_user(
+        email="e2e@example.com",
+        password="password123",
+        first_name="Анна",
+        last_name="Петрова",
+        profession="Юрист",
+    )
     config = uvicorn.Config(
         application,
         host="127.0.0.1",

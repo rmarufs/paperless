@@ -21,6 +21,9 @@ def test_default_settings() -> None:
     assert cfg.active_database_url == "postgresql+asyncpg://paperless_app@localhost:5432/paperless"
     assert cfg.MIGRATION_DATABASE_URL == "postgresql+asyncpg://localhost:5432/paperless"
     assert cfg.TEST_MIGRATION_DATABASE_URL == "postgresql+asyncpg://localhost:5432/paperless_test"
+    assert cfg.APP_BASE_URL == "http://localhost:8000"
+    assert cfg.SUPABASE_URL
+    assert cfg.SUPABASE_ANON_KEY
 
 
 def test_test_environment_allows_fake_providers_and_uses_test_db() -> None:
@@ -58,8 +61,28 @@ def test_production_allows_real_providers() -> None:
         ENV="production",
         AUTH_PROVIDER="supabase",
         LLM_PROVIDER="openrouter",
+        SECRET_KEY="x" * 32,
     )
     assert cfg.ENV == "production"
+
+
+def test_production_requires_secret_key_at_least_32_chars() -> None:
+    with pytest.raises(ValidationError, match="SECRET_KEY is required"):
+        Settings(
+            _env_file=None,
+            ENV="production",
+            AUTH_PROVIDER="supabase",
+            LLM_PROVIDER="openrouter",
+        )
+
+    with pytest.raises(ValidationError, match="SECRET_KEY is required"):
+        Settings(
+            _env_file=None,
+            ENV="production",
+            AUTH_PROVIDER="supabase",
+            LLM_PROVIDER="openrouter",
+            SECRET_KEY="short-key-under-32-chars",
+        )
 
 
 def test_production_forbids_fake_auth_provider() -> None:
@@ -69,6 +92,7 @@ def test_production_forbids_fake_auth_provider() -> None:
             ENV="production",
             AUTH_PROVIDER="fake",
             LLM_PROVIDER="openrouter",
+            SECRET_KEY="x" * 32,
         )
 
 
@@ -79,6 +103,7 @@ def test_production_forbids_fake_llm_provider() -> None:
             ENV="production",
             AUTH_PROVIDER="supabase",
             LLM_PROVIDER="fake",
+            SECRET_KEY="x" * 32,
         )
 
 
@@ -89,4 +114,5 @@ def test_production_forbids_both_fake_providers() -> None:
             ENV="production",
             AUTH_PROVIDER="fake",
             LLM_PROVIDER="fake",
+            SECRET_KEY="x" * 32,
         )

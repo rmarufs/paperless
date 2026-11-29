@@ -35,5 +35,21 @@
   "ui.card.subtitle": "Opened from chat · 15:42",
   "status.ready": "Ready",
   "status.processing": "Processing",
-  "status.error": "Error"
+  "status.error": "Error",
+  "collection.default": "Personal",
+  "auth.error.invalid_credentials": "Invalid email or password.",
+  "auth.error.email_not_confirmed": "Email is not confirmed. Please check your inbox.",
+  "auth.error.user_already_exists": "A user with this email already exists.",
+  "auth.error.weak_password": "Password is too weak. Use at least 8 characters.",
+  "auth.error.rate_limit_exceeded": "Too many attempts. Please try again later.",
+  "auth.error.service_unavailable": "Service is temporarily unavailable. Please try again later.",
+  "auth.error.invalid_token": "Session expired or link is invalid.",
+  "auth.error.unauthorized": "Authentication required.",
+  "auth.error.csrf_invalid": "Invalid or missing CSRF token.",
+  "auth.error.origin_invalid": "Invalid request Origin.",
+  "auth.message.registered": "Check your email to confirm your account.",
+  "auth.message.logged_out": "You have been signed out.",
+  "auth.message.refreshed": "Session refreshed.",
+  "auth.message.password_reset_sent": "If the account exists, a password reset link has been sent to your email.",
+  "auth.message.password_updated": "Password updated successfully."
 }

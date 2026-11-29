@@ -35,5 +35,21 @@
   "ui.card.subtitle": "Открыт из чата · 15:42",
   "status.ready": "Готов",
   "status.processing": "Обрабатывается",
-  "status.error": "Ошибка"
+  "status.error": "Ошибка",
+  "collection.default": "Личное",
+  "auth.error.invalid_credentials": "Неверный email или пароль.",
+  "auth.error.email_not_confirmed": "Почта не подтверждена. Проверьте письмо для подтверждения.",
+  "auth.error.user_already_exists": "Пользователь с таким email уже зарегистрирован.",
+  "auth.error.weak_password": "Слишком простой пароль. Используйте не менее 8 символов.",
+  "auth.error.rate_limit_exceeded": "Слишком много попыток. Попробуйте позже.",
+  "auth.error.service_unavailable": "Сервис временно недоступен. Попробуйте позже.",
+  "auth.error.invalid_token": "Сессия истекла или ссылка недействительна.",
+  "auth.error.unauthorized": "Необходимо войти в аккаунт.",
+  "auth.error.csrf_invalid": "Недействительный или отсутствующий CSRF-токен.",
+  "auth.error.origin_invalid": "Недопустимый источник запроса (Origin).",
+  "auth.message.registered": "Проверьте почту для подтверждения аккаунта.",
+  "auth.message.logged_out": "Вы вышли из аккаунта.",
+  "auth.message.refreshed": "Сессия обновлена.",
+  "auth.message.password_reset_sent": "Если аккаунт существует, ссылка для сброса пароля отправлена на почту.",
+  "auth.message.password_updated": "Пароль успешно обновлён."
 }

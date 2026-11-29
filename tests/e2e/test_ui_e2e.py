@@ -29,11 +29,36 @@ def _has_horizontal_scroll(page: Page) -> bool:
     )
 
 
+def _login_e2e_user(page: Page, live_server_url: str) -> None:
+    page.goto(f"{live_server_url}/_ui")
+    status_code = page.evaluate(
+        """async () => {
+            const match = document.cookie.match(/(?:^|;\\s*)csrf_token=([^;]+)/);
+            const csrf = match ? decodeURIComponent(match[1]) : "";
+            const resp = await fetch("/auth/login", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrf,
+                },
+                body: JSON.stringify({
+                    email: "e2e@example.com",
+                    password: "password123",
+                }),
+            });
+            return resp.status;
+        }"""
+    )
+    assert status_code == 200
+
+
 def test_desktop_and_mobile_navigation_visibility(
     run_in_playwright: PlaywrightRunner,
     live_server_url: str,
 ) -> None:
     def _scenario(page: Page) -> None:
+        _login_e2e_user(page, live_server_url)
+
         # 1440 px: desktop header tabs visible, mobile bottom nav hidden
         page.set_viewport_size({"width": 1440, "height": 900})
         page.goto(f"{live_server_url}/")
@@ -69,6 +94,7 @@ def test_language_and_theme_switching_and_system_dark_emulation(
     live_server_url: str,
 ) -> None:
     def _scenario(page: Page) -> None:
+        _login_e2e_user(page, live_server_url)
         page.set_viewport_size({"width": 1440, "height": 900})
         page.emulate_media(color_scheme="light")
         page.goto(f"{live_server_url}/")
@@ -123,6 +149,7 @@ def test_save_screenshots_for_home_and_ui_in_both_themes_and_widths(
     _SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
     def _scenario(page: Page) -> None:
+        _login_e2e_user(page, live_server_url)
         viewports = [
             ("1440", 1440, 900),
             ("390", 390, 844),
@@ -133,7 +160,6 @@ def test_save_screenshots_for_home_and_ui_in_both_themes_and_widths(
         ]
         themes = ["light", "dark"]
 
-        page.goto(f"{live_server_url}/")
         for page_slug, path, full_page in pages:
             for width_label, width, height in viewports:
                 page.set_viewport_size({"width": width, "height": height})

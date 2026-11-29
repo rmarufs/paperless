@@ -7,6 +7,8 @@ EnvType = Literal["development", "test", "production"]
 AuthProviderType = Literal["supabase", "fake"]
 LlmProviderType = Literal["openrouter", "fake"]
 
+_DEFAULT_DEV_SECRET_KEY = "dev-insecure-csrf-secret-key"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -23,12 +25,27 @@ class Settings(BaseSettings):
     AUTH_PROVIDER: AuthProviderType = "supabase"
     LLM_PROVIDER: LlmProviderType = "openrouter"
 
+    SUPABASE_URL: str = "https://example.supabase.co"
+    SUPABASE_ANON_KEY: str = "public-anon-key-placeholder"
+    APP_BASE_URL: str = "http://localhost:8000"
+    SECRET_KEY: str = _DEFAULT_DEV_SECRET_KEY
+
     @model_validator(mode="after")
-    def validate_production_providers(self) -> Settings:
+    def validate_production_settings(self) -> Settings:
         if self.ENV == "production" and (
             self.AUTH_PROVIDER == "fake" or self.LLM_PROVIDER == "fake"
         ):
             msg = "Fake providers are not allowed when ENV is 'production'."
+            raise ValueError(msg)
+        if self.ENV == "production" and (
+            not self.SECRET_KEY
+            or self.SECRET_KEY == _DEFAULT_DEV_SECRET_KEY
+            or len(self.SECRET_KEY) < 32
+        ):
+            msg = (
+                "SECRET_KEY is required and must be at least 32 characters "
+                "long when ENV is 'production'."
+            )
             raise ValueError(msg)
         return self
 
