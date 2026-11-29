@@ -230,11 +230,13 @@ async def list_files(
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     file_service: Annotated[FileService, Depends(get_file_service)],
     collection_id: Annotated[UUID | None, Query()] = None,
+    q: Annotated[str | None, Query()] = None,
 ) -> FileListResponse:
     items, used, limit = await file_service.list_files(
         db_session,
         user.user_id,
         collection_id=collection_id,
+        query=q,
     )
     return FileListResponse(
         items=[FileItemResponse.model_validate(item) for item in items],

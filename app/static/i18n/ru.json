@@ -101,5 +101,12 @@
   "files.error.replace_in_progress": "Файл уже обрабатывается. Дождитесь завершения перед повторной заменой.",
   "files.error.file_missing": "Выберите файл для загрузки.",
   "files.error.invalid_multipart": "Некорректный формат запроса загрузки файла.",
-  "files.error.invalid_collection_id": "Некорректный идентификатор коллекции."
+  "files.error.invalid_collection_id": "Некорректный идентификатор коллекции.",
+  "search.label.pdf_page": "{title}, стр. {page}",
+  "search.label.pdf_pages": "{title}, стр. {page_from}–{page_to}",
+  "search.label.sheet_range": "{title}, лист {sheet}, {range}",
+  "search.label.sheet_only": "{title}, лист {sheet}",
+  "search.label.csv_row": "{title}, строка {row}",
+  "search.label.csv_rows": "{title}, строки {row_from}–{row_to}",
+  "search.label.section": "{title}, раздел «{heading}»"
 }

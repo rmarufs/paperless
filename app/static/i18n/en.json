@@ -101,5 +101,12 @@
   "files.error.replace_in_progress": "File is already being processed. Please wait until it finishes before replacing again.",
   "files.error.file_missing": "Please select a file to upload.",
   "files.error.invalid_multipart": "Invalid file upload request format.",
-  "files.error.invalid_collection_id": "Invalid collection identifier."
+  "files.error.invalid_collection_id": "Invalid collection identifier.",
+  "search.label.pdf_page": "{title}, p. {page}",
+  "search.label.pdf_pages": "{title}, pp. {page_from}–{page_to}",
+  "search.label.sheet_range": "{title}, sheet {sheet}, {range}",
+  "search.label.sheet_only": "{title}, sheet {sheet}",
+  "search.label.csv_row": "{title}, row {row}",
+  "search.label.csv_rows": "{title}, rows {row_from}–{row_to}",
+  "search.label.section": "{title}, section \"{heading}\""
 }

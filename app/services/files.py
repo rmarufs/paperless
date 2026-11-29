@@ -26,6 +26,7 @@ from app.services.ingestion import (
     parse,
     validate_file_before_parse,
 )
+from app.services.search import search_files_by_title
 
 logger = logging.getLogger(__name__)
 
@@ -366,9 +367,18 @@ class FileService:
         user_id: UUID,
         *,
         collection_id: UUID | None = None,
+        query: str | None = None,
     ) -> tuple[list[File], int, int]:
         await set_rls_user(session, user_id)
-        items = await _file_repo.list_by_user(session, user_id, collection_id=collection_id)
+        if query is not None and query.strip():
+            items = await search_files_by_title(
+                session,
+                user_id,
+                query,
+                collection_id=collection_id,
+            )
+        else:
+            items = await _file_repo.list_by_user(session, user_id, collection_id=collection_id)
         used = await _file_repo.count_by_user(session, user_id)
         return items, used, MAX_FILES_PER_USER
 
