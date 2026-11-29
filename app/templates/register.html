@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t("auth.tab.register") }} — {{ t("brand.name") }}{% endblock %}
+
+{% block content %}
+<div class="authbg">
+  <div class="authcard">
+    <div class="auth">
+      <div class="seg">
+        <a href="/login">{{ t("auth.tab.login") }}</a>
+        <a href="/register" class="on" aria-current="page">{{ t("auth.tab.register") }}</a>
+      </div>
+
+      <h2>{{ t("auth.register.title") }}</h2>
+
+      <form
+        id="register-form"
+        class="auth-form"
+        data-form="register"
+        data-msg-required="{{ t('auth.validation.required') }}"
+        data-msg-email="{{ t('auth.validation.email') }}"
+        data-msg-password="{{ t('auth.error.weak_password') }}"
+        data-msg-unavailable="{{ t('auth.error.service_unavailable') }}"
+        novalidate
+      >
+        <div class="two">
+          <div class="fld">
+            <label for="register-first-name">{{ t("auth.field.first_name") }}</label>
+            <input
+              id="register-first-name"
+              name="first_name"
+              type="text"
+              class="in"
+              autocomplete="given-name"
+              maxlength="100"
+              required
+            >
+          </div>
+          <div class="fld">
+            <label for="register-last-name">{{ t("auth.field.last_name") }}</label>
+            <input
+              id="register-last-name"
+              name="last_name"
+              type="text"
+              class="in"
+              autocomplete="family-name"
+              maxlength="100"
+              required
+            >
+          </div>
+        </div>
+
+        <div class="fld">
+          <label for="register-profession">{{ t("auth.field.profession") }}</label>
+          <input
+            id="register-profession"
+            name="profession"
+            type="text"
+            class="in"
+            autocomplete="organization-title"
+            maxlength="100"
+            required
+          >
+        </div>
+
+        <div class="fld">
+          <label for="register-email">{{ t("auth.field.email") }}</label>
+          <input
+            id="register-email"
+            name="email"
+            type="email"
+            class="in"
+            autocomplete="email"
+            required
+          >
+        </div>
+
+        <div class="fld">
+          <label for="register-password">{{ t("auth.field.password") }}</label>
+          <input
+            id="register-password"
+            name="password"
+            type="password"
+            class="in"
+            autocomplete="new-password"
+            minlength="8"
+            placeholder="{{ t('auth.field.password_placeholder') }}"
+            required
+          >
+        </div>
+
+        <button type="submit" class="btn">{{ t("auth.register.submit") }}</button>
+
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+      </form>
+
+      <div id="register-success" class="auth-form" hidden>
+        <p class="lead">
+          {{ t("auth.register.sent_prefix") }} <b id="register-sent-email"></b>.
+          {{ t("auth.register.sent_suffix") }}
+        </p>
+      </div>
+
+      <div id="register-footer" class="foot">{{ t("auth.register.footer") }}</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/auth.js" defer></script>
+{% endblock %}

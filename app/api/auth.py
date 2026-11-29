@@ -19,7 +19,7 @@ from app.core.cookies import (
 )
 from app.core.i18n import resolve_lang, resolve_theme, t
 from app.db.session import get_db_session
-from app.integrations.auth.types import AuthProvider, VerifyLinkType
+from app.integrations.auth.types import AuthError, AuthProvider, VerifyLinkType
 from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
@@ -134,13 +134,19 @@ async def confirm_email_link(
     theme = resolve_theme(request.cookies.get("theme"))
     app_settings = get_active_settings(request)
 
-    auth_session, profile, redirect_url = await auth_service.confirm_email_link(
-        db_session,
-        token_hash=token_hash,
-        link_type=link_type,
-        language=lang,
-        theme=theme,
-    )
+    try:
+        auth_session, profile, redirect_url = await auth_service.confirm_email_link(
+            db_session,
+            token_hash=token_hash,
+            link_type=link_type,
+            language=lang,
+            theme=theme,
+        )
+    except AuthError:
+        return RedirectResponse(
+            url="/reset-password?error=invalid_token",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     redirect_response = RedirectResponse(
         url=redirect_url,
         status_code=status.HTTP_303_SEE_OTHER,

@@ -1,5 +1,7 @@
 from tests.fixtures.db import (
+    _live_server_bundle,
     app_session_maker,
+    live_fake_auth,
     live_server_url,
     migrated_test_db,
     run_in_playwright,
@@ -8,7 +10,9 @@ from tests.fixtures.db import (
 )
 
 __all__ = [
+    "_live_server_bundle",
     "app_session_maker",
+    "live_fake_auth",
     "live_server_url",
     "migrated_test_db",
     "run_in_playwright",

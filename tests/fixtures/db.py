@@ -168,7 +168,9 @@ def _get_free_port() -> int:
 
 
 @pytest.fixture(scope="session")
-def live_server_url(migrated_test_db: None) -> Iterator[str]:
+def _live_server_bundle(
+    migrated_test_db: None,
+) -> Iterator[tuple[str, FakeAuthProvider]]:
     _ = migrated_test_db
     port = _get_free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -203,10 +205,24 @@ def live_server_url(migrated_test_db: None) -> Iterator[str]:
         msg = f"Live test server failed to start on port {port}"
         raise RuntimeError(msg)
 
-    yield f"http://127.0.0.1:{port}"
+    yield base_url, fake_auth
 
     server.should_exit = True
     thread.join(timeout=5.0)
+
+
+@pytest.fixture(scope="session")
+def live_server_url(
+    _live_server_bundle: tuple[str, FakeAuthProvider],
+) -> str:
+    return _live_server_bundle[0]
+
+
+@pytest.fixture(scope="session")
+def live_fake_auth(
+    _live_server_bundle: tuple[str, FakeAuthProvider],
+) -> FakeAuthProvider:
+    return _live_server_bundle[1]
 
 
 # sync_playwright запускает собственный цикл asyncio в текущем потоке, поэтому браузер

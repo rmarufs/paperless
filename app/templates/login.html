@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t("auth.tab.login") }} — {{ t("brand.name") }}{% endblock %}
+
+{% block content %}
+<div class="authbg">
+  <div class="authcard">
+    <div class="auth">
+      <div class="seg">
+        <a href="/login" class="on" aria-current="page">{{ t("auth.tab.login") }}</a>
+        <a href="/register">{{ t("auth.tab.register") }}</a>
+      </div>
+
+      <h2>{{ t("auth.login.title") }}</h2>
+      <p class="lead">{{ t("auth.login.lead") }}</p>
+
+      <form
+        id="login-form"
+        class="auth-form"
+        data-form="login"
+        data-msg-required="{{ t('auth.validation.required') }}"
+        data-msg-email="{{ t('auth.validation.email') }}"
+        data-msg-password="{{ t('auth.error.weak_password') }}"
+        data-msg-unavailable="{{ t('auth.error.service_unavailable') }}"
+        novalidate
+      >
+        <div class="fld">
+          <label for="login-email">{{ t("auth.field.email") }}</label>
+          <input
+            id="login-email"
+            name="email"
+            type="email"
+            class="in"
+            autocomplete="email"
+            required
+          >
+        </div>
+
+        <div class="fld">
+          <label for="login-password">{{ t("auth.field.password") }}</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            class="in"
+            autocomplete="current-password"
+            minlength="8"
+            required
+          >
+        </div>
+
+        <a href="/forgot-password" class="link">{{ t("auth.login.forgot") }}</a>
+
+        <button type="submit" class="btn">{{ t("auth.login.submit") }}</button>
+
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+      </form>
+
+      <div class="foot">
+        {{ t("auth.login.no_account") }}
+        <a href="/register" class="link">{{ t("auth.login.register_link") }}</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/auth.js" defer></script>
+{% endblock %}

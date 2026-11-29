@@ -18,6 +18,37 @@
       "; SameSite=Lax";
   }
 
+  function getCookie(name) {
+    var pattern = new RegExp("(?:^|;\\s*)" + name + "=([^;]*)");
+    var match = document.cookie.match(pattern);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  function isAuthenticated() {
+    return (
+      document.body &&
+      document.body.getAttribute("data-authenticated") === "true"
+    );
+  }
+
+  function syncUserSettings(payload) {
+    if (!isAuthenticated()) {
+      return Promise.resolve();
+    }
+    var csrf = getCookie("csrf_token");
+    return fetch("/auth/me/settings", {
+      method: "PATCH",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf,
+      },
+      body: JSON.stringify(payload),
+    }).catch(function () {
+      // Ignore network failure after cookie fallback
+    });
+  }
+
   function updateThemeButtonLabel(btn, theme) {
     var labelMap = {
       system: btn.getAttribute("data-label-system"),
@@ -38,6 +69,7 @@
     root.setAttribute("data-theme", next);
     setCookie("theme", next);
     updateThemeButtonLabel(btn, next);
+    syncUserSettings({ theme: next });
   }
 
   function handleLangToggle() {
@@ -45,7 +77,23 @@
     var current = root.getAttribute("lang") || "ru";
     var next = current === "ru" ? "en" : "ru";
     setCookie("lang", next);
+    syncUserSettings({ language: next });
     window.location.reload();
+  }
+
+  function handleLogout(btn) {
+    btn.disabled = true;
+    var csrf = getCookie("csrf_token");
+    fetch("/auth/logout", {
+      method: "POST",
+      headers: {
+        "X-CSRF-Token": csrf,
+      },
+    })
+      .catch(function () {})
+      .then(function () {
+        window.location.href = "/login";
+      });
   }
 
   document.addEventListener("click", function (event) {
@@ -63,6 +111,12 @@
     if (langBtn) {
       event.preventDefault();
       handleLangToggle();
+      return;
+    }
+    var logoutBtn = target.closest('[data-action="logout"]');
+    if (logoutBtn) {
+      event.preventDefault();
+      handleLogout(logoutBtn);
     }
   });
 })();

@@ -46,6 +46,43 @@ async def test_protected_pages_redirect_to_login_without_auth(
 
 
 @pytest.mark.parametrize(
+    "path",
+    ["/login", "/register", "/forgot-password", "/reset-password"],
+)
+async def test_auth_pages_return_200_to_guest(
+    test_app: FastAPI,
+    path: str,
+) -> None:
+    transport = ASGITransport(app=test_app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(path)
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert 'class="tabs"' not in response.text
+    assert 'class="nav"' not in response.text
+
+
+@pytest.mark.parametrize("path", ["/login", "/register"])
+async def test_login_and_register_redirect_authenticated_user_to_home(
+    test_app: FastAPI,
+    path: str,
+) -> None:
+    transport = ASGITransport(app=test_app)
+    cookies = _auth_cookies_for_test_app(test_app)
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        cookies=cookies,
+        follow_redirects=False,
+    ) as client:
+        response = await client.get(path)
+
+    assert response.status_code in {302, 303}
+    assert response.headers["location"] == "/"
+
+
+@pytest.mark.parametrize(
     ("cookie_lang", "cookie_theme", "expected_lang", "expected_theme"),
     [
         ("ru", "light", "ru", "light"),
