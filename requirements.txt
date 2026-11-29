@@ -1,0 +1,31 @@
+# Зависимости приложения (продакшен)
+
+# Веб-сервер
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+jinja2==3.1.6
+
+# Данные и настройки
+pydantic==2.14.4
+pydantic-settings==2.16.3
+
+# База данных
+sqlalchemy[asyncio]==2.1.9
+asyncpg==0.32.0
+alembic==1.20.1
+
+# Вход (Supabase Auth) и внешние API
+httpx==0.29.0
+pyjwt[crypto]==2.15.1
+
+# Показ текста документов
+markdown-it-py==4.3.0
+nh3==0.3.8
+
+# Разбор файлов (DOC читает внешняя программа antiword)
+pdfplumber==0.11.11
+python-docx==1.2.0
+openpyxl==3.1.5
+xlrd==2.0.2
+charset-normalizer==3.5.3
