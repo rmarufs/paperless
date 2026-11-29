@@ -1,0 +1,44 @@
+from typing import Literal
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+EnvType = Literal["development", "test", "production"]
+AuthProviderType = Literal["supabase", "fake"]
+LlmProviderType = Literal["openrouter", "fake"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    ENV: EnvType = "development"
+    DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless"
+    TEST_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless_test"
+    AUTH_PROVIDER: AuthProviderType = "supabase"
+    LLM_PROVIDER: LlmProviderType = "openrouter"
+
+    @model_validator(mode="after")
+    def validate_production_providers(self) -> Settings:
+        if self.ENV == "production" and (
+            self.AUTH_PROVIDER == "fake" or self.LLM_PROVIDER == "fake"
+        ):
+            msg = "Fake providers are not allowed when ENV is 'production'."
+            raise ValueError(msg)
+        return self
+
+    @property
+    def active_database_url(self) -> str:
+        if self.ENV == "test":
+            return self.TEST_DATABASE_URL
+        return self.DATABASE_URL
+
+
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
