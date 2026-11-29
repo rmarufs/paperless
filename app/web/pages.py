@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import AuthenticatedUser, get_active_settings, optional_current_user
 from app.core.i18n import TRANSLATIONS, make_translator, resolve_lang, resolve_theme
 from app.db.session import get_db_session
-from app.services.chat import ChatService, ChatServiceError
+from app.services.chat import MAX_CHATS_PER_USER, ChatService, ChatServiceError
+from app.services.files import MAX_FILES_PER_USER
+from app.services.home import HomeService
 from app.services.viewer import (
     ViewerFileNotReadyError,
     ViewerNotFoundError,
@@ -59,17 +61,78 @@ def _build_page_context(
     return ctx
 
 
+_HOME_I18N_PREFIXES = (
+    "home.",
+    "status.",
+    "files.chip.",
+    "files.dialog.",
+    "files.alert.",
+    "files.error.",
+    "files.item_error.",
+    "ingestion.error.",
+    "chat.date.",
+    "chat.empty.",
+    "chat.error.",
+    "chat.btn.new",
+)
+
+
+def _home_page_translations(lang: str) -> dict[str, str]:
+    resolved = resolve_lang(lang)
+    catalog = TRANSLATIONS[resolved]
+    return {
+        key: value
+        for key, value in catalog.items()
+        if key == "collection.default" or key.startswith(_HOME_I18N_PREFIXES)
+    }
+
+
+def get_home_service() -> HomeService:
+    return HomeService()
+
+
 @router.get("/", response_class=HTMLResponse)
 async def home_page(
     request: Request,
     user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    home_service: Annotated[HomeService, Depends(get_home_service)],
+    collection_id: Annotated[str | None, Query(alias="c")] = None,
 ) -> Response:
     if user is None:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    lang = resolve_lang(request.cookies.get("lang"))
+    active_settings = get_active_settings(request)
+    first_name = await home_service.get_user_first_name(db_session, user.user_id)
+    max_file_size_bytes = active_settings.MAX_FILE_SIZE_BYTES
+    max_file_size_mb = max(1, round(max_file_size_bytes / (1024 * 1024)))
+    valid_collection_id = ""
+    if collection_id:
+        try:
+            valid_collection_id = str(UUID(collection_id))
+        except ValueError:
+            valid_collection_id = ""
+
+    home_state = {
+        "firstName": first_name,
+        "initialCollectionId": valid_collection_id,
+        "maxFileSizeBytes": max_file_size_bytes,
+        "maxFileSizeMb": max_file_size_mb,
+        "maxFilesLimit": MAX_FILES_PER_USER,
+        "maxChatsLimit": MAX_CHATS_PER_USER,
+    }
     context = _build_page_context(
         request,
         active_section="home",
         is_authenticated=True,
+        extra={
+            "first_name": first_name,
+            "max_file_size_mb": max_file_size_mb,
+            "max_files_limit": MAX_FILES_PER_USER,
+            "home_state": home_state,
+            "home_i18n": _home_page_translations(lang),
+        },
     )
     return templates.TemplateResponse(request=request, name="home.html", context=context)
 

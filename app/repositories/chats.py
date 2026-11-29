@@ -7,7 +7,7 @@ from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.chat import Chat, Message, MessageCitation
-from app.db.models.file import Chunk
+from app.db.models.file import Chunk, File
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,19 +30,137 @@ class CitationWithFile:
         return self.chunk_id is None
 
 
+@dataclass(frozen=True, slots=True)
+class ChatCitationSummary:
+    sources_count: int
+    formats: list[str]
+
+
 class ChatRepository:
+    async def count_by_user(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> int:
+        stmt = select(func.count(Chat.id)).where(Chat.user_id == user_id)
+        result = await session.execute(stmt)
+        return int(result.scalar_one())
+
     async def list_by_user(
         self,
         session: AsyncSession,
         user_id: UUID,
+        *,
+        collection_id: UUID | None = None,
     ) -> list[Chat]:
-        stmt = (
-            select(Chat)
-            .where(Chat.user_id == user_id)
-            .order_by(Chat.updated_at.desc(), Chat.created_at.desc(), Chat.id.desc())
-        )
+        stmt = select(Chat).where(Chat.user_id == user_id)
+        if collection_id is not None:
+            has_collection_source = (
+                select(MessageCitation.id)
+                .join(
+                    Message,
+                    and_(
+                        Message.id == MessageCitation.message_id,
+                        Message.user_id == user_id,
+                    ),
+                )
+                .join(
+                    Chunk,
+                    and_(
+                        Chunk.id == MessageCitation.chunk_id,
+                        Chunk.user_id == user_id,
+                    ),
+                )
+                .join(
+                    File,
+                    and_(
+                        File.id == Chunk.file_id,
+                        File.user_id == user_id,
+                    ),
+                )
+                .where(
+                    MessageCitation.user_id == user_id,
+                    Message.chat_id == Chat.id,
+                    File.collection_id == collection_id,
+                )
+                .exists()
+            )
+            stmt = stmt.where(has_collection_source)
+        stmt = stmt.order_by(Chat.updated_at.desc(), Chat.created_at.desc(), Chat.id.desc())
         result = await session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_citation_summaries(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        chat_ids: Sequence[UUID],
+    ) -> dict[UUID, ChatCitationSummary]:
+        if not chat_ids:
+            return {}
+        stmt = (
+            select(
+                Message.chat_id,
+                Chunk.file_id,
+                File.format,
+                MessageCitation.label,
+            )
+            .join(
+                Message,
+                and_(
+                    Message.id == MessageCitation.message_id,
+                    Message.user_id == user_id,
+                ),
+            )
+            .outerjoin(
+                Chunk,
+                and_(
+                    Chunk.id == MessageCitation.chunk_id,
+                    Chunk.user_id == user_id,
+                ),
+            )
+            .outerjoin(
+                File,
+                and_(
+                    File.id == Chunk.file_id,
+                    File.user_id == user_id,
+                ),
+            )
+            .where(
+                MessageCitation.user_id == user_id,
+                Message.chat_id.in_(list(chat_ids)),
+            )
+            .order_by(
+                Message.chat_id.asc(),
+                Message.created_at.asc(),
+                MessageCitation.position.asc(),
+            )
+        )
+        result = await session.execute(stmt)
+        seen_sources: dict[UUID, set[str]] = {}
+        formats_by_chat: dict[UUID, list[str]] = {}
+        seen_formats: dict[UUID, set[str]] = {}
+        for chat_id, file_id, file_fmt, label in result.all():
+            source_key = (
+                f"f:{file_id}"
+                if file_id is not None
+                else f"u:{str(label).split(', ', 1)[0].strip()}"
+            )
+            seen_sources.setdefault(chat_id, set()).add(source_key)
+            if file_fmt is not None:
+                fmt_str = str(file_fmt).lower()
+                chat_seen_fmts = seen_formats.setdefault(chat_id, set())
+                if fmt_str not in chat_seen_fmts:
+                    chat_seen_fmts.add(fmt_str)
+                    formats_by_chat.setdefault(chat_id, []).append(fmt_str)
+
+        return {
+            cid: ChatCitationSummary(
+                sources_count=len(seen_sources.get(cid, set())),
+                formats=formats_by_chat.get(cid, []),
+            )
+            for cid in chat_ids
+        }
 
     async def get_by_id(
         self,
@@ -82,6 +200,24 @@ class ChatRepository:
             .values(updated_at=func.now())
         )
         await session.execute(stmt)
+
+    async def update_title(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        chat_id: UUID,
+        *,
+        title: str,
+    ) -> Chat | None:
+        # Preserve updated_at explicitly so SQLAlchemy's onupdate=func.now() does not fire.
+        stmt = (
+            update(Chat)
+            .where(Chat.user_id == user_id, Chat.id == chat_id)
+            .values(title=title, updated_at=Chat.updated_at)
+            .returning(Chat)
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
 
     async def delete_by_id(
         self,

@@ -90,7 +90,29 @@
     >
       <header class="chd">
         <div class="tt">
-          <span class="t1" data-chat-title>{{ t("chat.new_title") }}</span>
+          <div class="t1-wrap" data-chat-title-wrap data-can-rename="false">
+            <button
+              type="button"
+              class="t1-trigger"
+              data-chat-title-trigger
+              aria-label="{{ t('chat.rename.aria') }}"
+              title="{{ t('chat.rename.aria') }}"
+            >
+              <span class="t1" data-chat-title>{{ t("chat.new_title") }}</span>
+              <svg class="t1-pencil" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3 7.7-7.5Z"/>
+              </svg>
+            </button>
+            <input
+              type="text"
+              class="t1-input"
+              data-chat-title-input
+              maxlength="60"
+              aria-label="{{ t('chat.rename.input_aria') }}"
+              autocomplete="off"
+              hidden
+            >
+          </div>
           <span class="t2" data-chat-subtitle>{{ t("chat.subtitle.files_generic") }}</span>
         </div>
         <button type="button" class="newc" data-chat-action="new">{{ t("chat.btn.new") }}</button>
@@ -147,6 +169,32 @@
       </svg>
     </a>
   </nav>
+  {% endif %}
+
+  {% if is_authenticated %}
+  <dialog
+    id="logout-confirm-dialog"
+    class="app-dialog"
+    closedby="any"
+    aria-labelledby="logout-dialog-title"
+  >
+    <h1 id="logout-dialog-title" class="dialog-title">{{ t("auth.logout_dialog.title") }}</h1>
+    <form method="dialog" class="dialog-actions">
+      <button
+        type="submit"
+        value="cancel"
+        id="logout-cancel-btn"
+        class="btn dialog-btn-cancel"
+        autofocus
+      >{{ t("auth.logout_dialog.cancel") }}</button>
+      <button
+        type="submit"
+        value="confirm"
+        id="logout-confirm-btn"
+        class="btn btn-danger"
+      >{{ t("auth.logout_dialog.confirm") }}</button>
+    </form>
+  </dialog>
   {% endif %}
 
   {% if show_chat_panel %}

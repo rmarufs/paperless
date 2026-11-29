@@ -1,10 +1,18 @@
+from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.file import File
+from app.db.models.file import Collection, File
+
+
+@dataclass(frozen=True, slots=True)
+class RecentFileRow:
+    file: File
+    collection_name: str
+    collection_is_default: bool
 
 
 class FileRepository:
@@ -42,6 +50,59 @@ class FileRepository:
         stmt = stmt.order_by(File.created_at.desc(), File.id.desc())
         result = await session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_recent(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        *,
+        collection_id: UUID | None = None,
+        limit: int = 2,
+    ) -> list[RecentFileRow]:
+        base_stmt = (
+            select(File, Collection.name, Collection.is_default)
+            .join(
+                Collection,
+                and_(
+                    Collection.id == File.collection_id,
+                    Collection.user_id == File.user_id,
+                ),
+            )
+            .where(
+                File.user_id == user_id,
+                File.status == "ready",
+            )
+        )
+        if collection_id is not None:
+            base_stmt = base_stmt.where(File.collection_id == collection_id)
+
+        opened_stmt = (
+            base_stmt.where(File.last_opened_at.is_not(None))
+            .order_by(File.last_opened_at.desc(), File.id.desc())
+            .limit(limit)
+        )
+        opened_result = await session.execute(opened_stmt)
+        rows = list(opened_result.all())
+        if len(rows) < limit:
+            remaining = limit - len(rows)
+            opened_ids = [row[0].id for row in rows]
+            uploaded_stmt = base_stmt
+            if opened_ids:
+                uploaded_stmt = uploaded_stmt.where(File.id.not_in(opened_ids))
+            uploaded_stmt = uploaded_stmt.order_by(File.created_at.desc(), File.id.desc()).limit(
+                remaining
+            )
+            uploaded_result = await session.execute(uploaded_stmt)
+            rows.extend(uploaded_result.all())
+
+        return [
+            RecentFileRow(
+                file=row[0],
+                collection_name=str(row[1]),
+                collection_is_default=bool(row[2]),
+            )
+            for row in rows
+        ]
 
     async def get_by_id(
         self,

@@ -54,8 +54,10 @@ def test_full_auth_journey_on_desktop_and_mobile(
         assert page.locator("h1.page-title").inner_text() == "Главная"
         assert page.locator("#logout-btn").is_visible()
 
-        # 3. Logout -> redirected to /login
+        # 3. Logout (with confirmation dialog) -> redirected to /login
         page.click("#logout-btn")
+        page.locator("#logout-confirm-dialog").wait_for(state="visible")
+        page.click("#logout-confirm-btn")
         page.wait_for_url(f"{live_server_url}/login")
         assert page.locator("#login-form").is_visible()
 
@@ -80,6 +82,8 @@ def test_full_auth_journey_on_desktop_and_mobile(
 
         # Logout, switch guest cookie back to RU on /login, then log back in
         page.click("#logout-btn")
+        page.locator("#logout-confirm-dialog").wait_for(state="visible")
+        page.click("#logout-confirm-btn")
         page.wait_for_url(f"{live_server_url}/login")
         page.click("#lang-toggle")
         page.wait_for_load_state("networkidle")
@@ -105,6 +109,8 @@ def test_full_auth_journey_on_desktop_and_mobile(
 
         # Logout and log in with new password (login restores language from profile)
         page.click("#logout-btn")
+        page.locator("#logout-confirm-dialog").wait_for(state="visible")
+        page.click("#logout-confirm-btn")
         page.wait_for_url(f"{live_server_url}/login")
         page.context.add_cookies([{"name": "lang", "value": "ru", "url": live_server_url}])
         page.goto(f"{live_server_url}/login")

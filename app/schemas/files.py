@@ -44,6 +44,27 @@ class FileListResponse(BaseModel):
     limit: int
 
 
+class RecentFileItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    format: str
+    size_bytes: int
+    status: str
+    replace_status: str | None = None
+    collection_id: UUID
+    collection_name: str
+    collection_is_default: bool = False
+    created_at: datetime
+    last_opened_at: datetime | None = None
+    last_opened_from: str | None = None
+
+
+class RecentFileListResponse(BaseModel):
+    items: list[RecentFileItemResponse]
+
+
 class FileContentPartResponse(BaseModel):
     part: int
     total_parts: int

@@ -168,6 +168,9 @@
       typeof CSS.supports === "function" &&
       CSS.supports("field-sizing", "content");
 
+    var titleWrapEl = rootEl.querySelector("[data-chat-title-wrap]");
+    var titleTriggerEl = rootEl.querySelector("[data-chat-title-trigger]");
+    var titleInputEl = rootEl.querySelector("[data-chat-title-input]");
     var titleEl = rootEl.querySelector("[data-chat-title]");
     var subtitleEl = rootEl.querySelector("[data-chat-subtitle]");
     var emptyEl = rootEl.querySelector("[data-chat-empty]");
@@ -191,6 +194,8 @@
       abortController: null,
       autoScroll: true,
       lastFailedTurn: null,
+      isRenamingTitle: false,
+      ignoreTitleBlur: false,
     };
 
     function tr(key, vars) {
@@ -257,6 +262,12 @@
       if (titleEl) {
         titleEl.textContent = state.title || tr("chat.new_title");
       }
+      if (titleWrapEl) {
+        titleWrapEl.setAttribute("data-can-rename", state.chatId ? "true" : "false");
+      }
+      if (titleTriggerEl) {
+        titleTriggerEl.tabIndex = state.chatId ? 0 : -1;
+      }
       if (subtitleEl) {
         if (state.chatId && state.updatedAt) {
           subtitleEl.textContent = formatSubtitleDate(state.updatedAt);
@@ -270,6 +281,89 @@
         var pageTitle = state.title || tr("chat.new_title");
         document.title = pageTitle + " — Paperless";
       }
+    }
+
+    function closeInlineRename() {
+      state.isRenamingTitle = false;
+      if (titleInputEl) {
+        titleInputEl.hidden = true;
+      }
+      if (titleTriggerEl) {
+        titleTriggerEl.hidden = false;
+      }
+    }
+
+    function startInlineRename() {
+      if (!state.chatId || !titleTriggerEl || !titleInputEl || state.isRenamingTitle) {
+        return;
+      }
+      state.isRenamingTitle = true;
+      state.ignoreTitleBlur = false;
+      titleInputEl.value = state.title || "";
+      titleTriggerEl.hidden = true;
+      titleInputEl.hidden = false;
+      titleInputEl.focus();
+      titleInputEl.select();
+    }
+
+    function cancelInlineRename() {
+      state.ignoreTitleBlur = true;
+      closeInlineRename();
+      updateHeader();
+    }
+
+    function commitInlineRename() {
+      if (!state.isRenamingTitle || !titleInputEl || !state.chatId) {
+        return;
+      }
+      var targetChatId = state.chatId;
+      var oldTitle = state.title || "";
+      var trimmed = titleInputEl.value.trim();
+      closeInlineRename();
+
+      if (!trimmed || trimmed.length > 60 || trimmed === oldTitle) {
+        updateHeader();
+        return;
+      }
+
+      // Optimistic update, revert on error.
+      state.title = trimmed;
+      updateHeader();
+
+      var csrf = getCookie("csrf_token");
+      fetch("/api/chats/" + encodeURIComponent(targetChatId), {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({ title: trimmed }),
+      })
+        .then(function (resp) {
+          if (!resp.ok) {
+            throw new Error("rename_failed");
+          }
+          return resp.json();
+        })
+        .then(function (updated) {
+          if (state.chatId !== targetChatId) {
+            return;
+          }
+          var finalTitle = (updated && updated.title) || trimmed;
+          state.title = finalTitle;
+          updateHeader();
+          window.dispatchEvent(
+            new CustomEvent("paperless:chat-renamed", {
+              detail: { chatId: targetChatId, title: finalTitle },
+            })
+          );
+        })
+        .catch(function () {
+          if (state.chatId === targetChatId) {
+            state.title = oldTitle;
+            updateHeader();
+          }
+        });
     }
 
     function updatePlaceholder() {
@@ -700,6 +794,7 @@
       if (state.isStreaming && state.abortController) {
         state.abortController.abort();
       }
+      closeInlineRename();
       state.chatId = null;
       state.title = null;
       state.updatedAt = null;
@@ -963,6 +1058,45 @@
     }
 
     // Event wiring
+    if (titleTriggerEl) {
+      titleTriggerEl.addEventListener("click", function () {
+        startInlineRename();
+      });
+    }
+
+    if (titleInputEl) {
+      titleInputEl.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancelInlineRename();
+          return;
+        }
+        if (event.key === "Enter") {
+          if (event.isComposing || event.keyCode === 229) {
+            return;
+          }
+          event.preventDefault();
+          state.ignoreTitleBlur = true;
+          commitInlineRename();
+        }
+      });
+      titleInputEl.addEventListener("blur", function () {
+        if (state.ignoreTitleBlur) {
+          state.ignoreTitleBlur = false;
+          return;
+        }
+        commitInlineRename();
+      });
+    }
+
+    window.addEventListener("paperless:chat-renamed", function (event) {
+      var detail = event && event.detail;
+      if (detail && detail.chatId && detail.title && state.chatId === detail.chatId) {
+        state.title = detail.title;
+        updateHeader();
+      }
+    });
+
     if (msgsEl) {
       msgsEl.addEventListener("scroll", function () {
         var distanceFromBottom =

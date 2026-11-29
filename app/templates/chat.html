@@ -16,7 +16,29 @@
     </a>
 
     <div class="tt">
-      <h1 class="t1" data-chat-title>{{ chat_title or t("chat.new_title") }}</h1>
+      <div class="t1-wrap" data-chat-title-wrap data-can-rename="{{ 'true' if chat_state.chatId else 'false' }}">
+        <button
+          type="button"
+          class="t1-trigger"
+          data-chat-title-trigger
+          aria-label="{{ t('chat.rename.aria') }}"
+          title="{{ t('chat.rename.aria') }}"
+        >
+          <h1 class="t1" data-chat-title>{{ chat_title or t("chat.new_title") }}</h1>
+          <svg class="t1-pencil" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3 7.7-7.5Z"/>
+          </svg>
+        </button>
+        <input
+          type="text"
+          class="t1-input"
+          data-chat-title-input
+          maxlength="60"
+          aria-label="{{ t('chat.rename.input_aria') }}"
+          autocomplete="off"
+          hidden
+        >
+      </div>
       <span class="t2" data-chat-subtitle>
         {% if not chat_title %}
           {% if ready_files_count % 10 == 1 and ready_files_count % 100 != 11 %}

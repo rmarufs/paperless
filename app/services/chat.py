@@ -26,7 +26,12 @@ from app.integrations.llm import (
     LLMToolCall,
     LLMUsageEvent,
 )
-from app.repositories.chats import ChatRepository, CitationDraft, CitationWithFile
+from app.repositories.chats import (
+    ChatCitationSummary,
+    ChatRepository,
+    CitationDraft,
+    CitationWithFile,
+)
 from app.repositories.files import FileRepository
 from app.repositories.llm_usage import LLMUsageRepository
 from app.schemas.search import SearchHit
@@ -225,6 +230,7 @@ def render_chat_answer_html(
 class ChatErrorCode(StrEnum):
     CHAT_NOT_FOUND = "chat_not_found"
     MESSAGE_INVALID = "message_invalid"
+    TITLE_INVALID = "title_invalid"
     DAILY_LIMIT_EXCEEDED = "daily_limit_exceeded"
     CHAT_IN_PROGRESS = "chat_in_progress"
     MODELS_OVERLOADED = "models_overloaded"
@@ -439,9 +445,32 @@ class ChatService:
         self,
         session: AsyncSession,
         user_id: UUID,
+        *,
+        collection_id: UUID | None = None,
     ) -> list[Chat]:
         await set_rls_user(session, user_id)
-        return await _chat_repo.list_by_user(session, user_id)
+        return await _chat_repo.list_by_user(session, user_id, collection_id=collection_id)
+
+    async def list_chats_with_summary(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        *,
+        collection_id: UUID | None = None,
+    ) -> tuple[list[Chat], dict[UUID, ChatCitationSummary], int]:
+        await set_rls_user(session, user_id)
+        chats = await _chat_repo.list_by_user(session, user_id, collection_id=collection_id)
+        summaries = await _chat_repo.list_citation_summaries(
+            session,
+            user_id,
+            [c.id for c in chats],
+        )
+        total_all = (
+            len(chats)
+            if collection_id is None
+            else await _chat_repo.count_by_user(session, user_id)
+        )
+        return chats, summaries, total_all
 
     async def count_ready_files(
         self,
@@ -484,6 +513,25 @@ class ChatService:
         if not deleted:
             raise ChatServiceError(ChatErrorCode.CHAT_NOT_FOUND, 404)
         await session.commit()
+
+    async def rename_chat(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        chat_id: UUID,
+        *,
+        title: str,
+    ) -> Chat:
+        cleaned = title.strip()
+        if not cleaned or len(cleaned) > MAX_CHAT_TITLE_LENGTH:
+            raise ChatServiceError(ChatErrorCode.TITLE_INVALID, 422)
+
+        await set_rls_user(session, user_id)
+        updated = await _chat_repo.update_title(session, user_id, chat_id, title=cleaned)
+        if updated is None:
+            raise ChatServiceError(ChatErrorCode.CHAT_NOT_FOUND, 404)
+        await session.commit()
+        return updated
 
     async def get_quota(
         self,

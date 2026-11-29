@@ -42,6 +42,77 @@ body.chat-page nav.nav {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--ink);
+  min-width: 0;
+}
+
+.t1-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.t1-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.t1-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.t1-wrap[data-can-rename="false"] .t1-trigger {
+  cursor: default;
+  pointer-events: none;
+}
+
+.t1-pencil {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  flex-shrink: 0;
+  opacity: 0.68;
+}
+
+.t1-wrap[data-can-rename="false"] .t1-pencil {
+  display: none;
+}
+
+@media (min-width: 900px) and (hover: hover) {
+  .t1-pencil {
+    opacity: 0;
+  }
+
+  .t1-trigger:hover .t1-pencil,
+  .t1-trigger:focus-visible .t1-pencil {
+    opacity: 0.85;
+  }
+}
+
+.t1-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .chd .t2 {

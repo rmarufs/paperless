@@ -2,8 +2,222 @@
 
 {% block title %}{{ t("page.home.title") }} — {{ t("brand.name") }}{% endblock %}
 
+{% block head %}
+<link rel="stylesheet" href="/static/css/home.css">
+{% endblock %}
+
 {% block content %}
-<div class="page-container">
-  <h1 class="page-title">{{ t("page.home.title") }}</h1>
+<section class="home-page" id="home-page" data-lang="{{ lang }}">
+  <h1 class="page-title sr-only">{{ t("page.home.title") }}</h1>
+
+  <div id="home-alert" class="home-alert" role="alert" hidden>
+    <span id="home-alert-text" class="home-alert-text"></span>
+    <button
+      type="button"
+      id="home-alert-dismiss"
+      class="home-alert-dismiss"
+      aria-label="{{ t('files.alert.dismiss_aria') }}"
+    >
+      <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Collection filter chips -->
+  <div
+    class="chips home-chips"
+    id="home-chips"
+    role="group"
+    aria-label="{{ t('home.chips.aria') }}"
+    hidden
+  ></div>
+
+  <!-- Empty state 1: No files yet (first login or all deleted) -->
+  <div class="home-onboarding" id="home-empty-onboarding" hidden>
+    <div class="home-onboarding-head">
+      <h2 class="home-onboarding-title" id="home-greeting">
+        {% if first_name %}
+          {{ t("home.empty.greeting_named").replace("{name}", first_name) }}
+        {% else %}
+          {{ t("home.empty.greeting") }}
+        {% endif %}
+      </h2>
+      <p class="home-onboarding-lead">{{ t("home.empty.lead") }}</p>
+    </div>
+
+    <ol class="home-steps">
+      <li class="card home-step">
+        <span class="home-step-num" aria-hidden="true">1</span>
+        <div class="home-step-body">
+          <div class="home-step-title">{{ t("home.empty.step1_title") }}</div>
+          <p class="home-step-desc">{{ t("home.empty.step1_desc") }}</p>
+        </div>
+      </li>
+      <li class="card home-step">
+        <span class="home-step-num" aria-hidden="true">2</span>
+        <div class="home-step-body">
+          <div class="home-step-title">{{ t("home.empty.step2_title") }}</div>
+          <p class="home-step-desc">{{ t("home.empty.step2_desc") }}</p>
+        </div>
+      </li>
+      <li class="card home-step">
+        <span class="home-step-num" aria-hidden="true">3</span>
+        <div class="home-step-body">
+          <div class="home-step-title">{{ t("home.empty.step3_title") }}</div>
+          <p class="home-step-desc">{{ t("home.empty.step3_desc") }}</p>
+        </div>
+      </li>
+    </ol>
+
+    <div class="home-onboarding-cta">
+      <button type="button" class="btn home-upload-btn" id="home-empty-upload-btn">
+        {{ t("home.empty.upload_btn") }}
+      </button>
+      <p class="home-onboarding-hint" id="home-onboarding-hint">
+        {{ t("home.empty.hint").replace("{max_mb}", max_file_size_mb|string).replace("{max_files}", max_files_limit|string) }}
+      </p>
+    </div>
+  </div>
+
+  <!-- Empty state 2: First file is currently processing -->
+  <div class="card home-processing" id="home-empty-processing" hidden aria-live="polite">
+    <span class="st wait">{{ t("status.processing") }}</span>
+    <h2 class="home-processing-title">{{ t("home.empty.processing_title") }}</h2>
+    <p class="home-processing-file" id="home-processing-file"></p>
+    <p class="home-processing-sub">{{ t("home.empty.processing_sub") }}</p>
+  </div>
+
+  <!-- Empty state 4: Selected collection has no files and no chats -->
+  <div class="card home-collection-empty" id="home-collection-empty" hidden>
+    <p class="home-collection-empty-text">{{ t("home.collection_empty.text") }}</p>
+    <button type="button" class="home-collection-all-link" id="home-collection-all-btn">
+      {{ t("home.collection_empty.all_link") }}
+    </button>
+  </div>
+
+  <!-- Recent files section -->
+  <section class="home-sec" id="home-recent-section" hidden>
+    <h4><span>{{ t("home.recent.title") }}</span></h4>
+    <div class="home-recent-list" id="home-recent-list"></div>
+  </section>
+
+  <!-- Chats section -->
+  <section class="home-sec" id="home-chats-section" hidden>
+    <h4>
+      <span>{{ t("home.chats.title") }}</span>
+      <em id="home-chats-counter"></em>
+    </h4>
+
+    <!-- Empty state 3: Files exist, 0 chats -->
+    <div class="home-no-chats" id="home-no-chats" hidden>
+      <a href="/chat" class="cc new home-no-chats-card">
+        <span class="plus" aria-hidden="true">+</span>
+        <b>{{ t("home.chats.new_title") }}</b>
+        <small>{{ t("home.chats.new_subtitle") }}</small>
+      </a>
+      <div class="home-no-chats-hint">
+        <p class="home-no-chats-prompt">{{ t("home.no_chats.prompt") }}</p>
+        <p class="home-no-chats-example">{{ t("chat.empty.example") }}</p>
+      </div>
+    </div>
+
+    <div class="home-chats-list" id="home-chats-list" hidden></div>
+  </section>
+
+  <input
+    type="file"
+    id="home-upload-input"
+    class="sr-only"
+    accept=".pdf,.doc,.docx,.txt,.xls,.xlsx,.csv"
+    multiple
+    tabindex="-1"
+  >
+</section>
+
+<!-- Floating olive chat button -->
+<a
+  href="/chat"
+  id="home-chat-fab"
+  class="fab"
+  aria-label="{{ t('home.fab.aria') }}"
+  title="{{ t('home.fab.aria') }}"
+  hidden
+>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 11.5C4 7.4 7.6 4.5 12 4.5s8 2.9 8 7-3.6 7-8 7c-1 0-2-.15-2.9-.43L5 19.5l1.2-3.3C4.8 15 4 13.3 4 11.5Z"/>
+  </svg>
+</a>
+
+<!-- Chat item popover menu -->
+<div id="home-chat-menu" class="action-menu-popover" popover="auto">
+  <div id="home-chat-menu-list" class="action-menu-list" focusgroup="menu nomemory"></div>
 </div>
+
+<!-- Chat rename dialog -->
+<dialog
+  id="home-rename-dialog"
+  class="app-dialog"
+  closedby="any"
+  aria-labelledby="home-rename-title"
+>
+  <h1 id="home-rename-title" class="dialog-title">{{ t("home.chats.rename_dialog_title") }}</h1>
+  <form id="home-rename-form" class="home-rename-form" novalidate>
+    <input
+      type="text"
+      id="home-rename-input"
+      class="in"
+      maxlength="60"
+      placeholder="{{ t('home.chats.rename_placeholder') }}"
+      aria-label="{{ t('chat.rename.input_aria') }}"
+      autocomplete="off"
+    >
+    <p id="home-rename-error" class="home-rename-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button
+        type="button"
+        id="home-rename-cancel"
+        class="btn dialog-btn-cancel"
+      >{{ t("files.dialog.cancel") }}</button>
+      <button
+        type="submit"
+        id="home-rename-save"
+        class="btn home-rename-save"
+      >{{ t("home.chats.rename_save") }}</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Chat delete confirmation dialog -->
+<dialog
+  id="home-delete-dialog"
+  class="app-dialog"
+  closedby="any"
+  aria-labelledby="home-delete-title"
+>
+  <h1 id="home-delete-title" class="dialog-title">{{ t("home.chats.delete_dialog_title") }}</h1>
+  <p id="home-delete-body" class="dialog-body"></p>
+  <form method="dialog" class="dialog-actions">
+    <button
+      type="submit"
+      value="cancel"
+      id="home-delete-cancel"
+      class="btn dialog-btn-cancel"
+      autofocus
+    >{{ t("files.dialog.cancel") }}</button>
+    <button
+      type="submit"
+      value="confirm"
+      id="home-delete-confirm"
+      class="btn btn-danger"
+    >{{ t("files.dialog.delete_confirm") }}</button>
+  </form>
+</dialog>
+
+<script id="home-state" type="application/json">{{ home_state | tojson }}</script>
+<script id="home-i18n" type="application/json">{{ home_i18n | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/home.js" defer></script>
 {% endblock %}

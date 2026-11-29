@@ -1,7 +1,7 @@
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -15,6 +15,7 @@ from app.schemas.chats import (
     ChatListResponse,
     ChatMessageSendRequest,
     ChatQuotaResponse,
+    ChatRenameRequest,
     CitationResponse,
     MessageResponse,
 )
@@ -67,11 +68,29 @@ async def list_chats(
     user: Annotated[AuthenticatedUser, Depends(current_user)],
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     chat_service: Annotated[ChatService, Depends(get_chat_service)],
+    collection_id: Annotated[UUID | None, Query()] = None,
 ) -> ChatListResponse:
-    chats = await chat_service.list_chats(db_session, user.user_id)
+    chats, summaries, total_all = await chat_service.list_chats_with_summary(
+        db_session,
+        user.user_id,
+        collection_id=collection_id,
+    )
+    items: list[ChatListItemResponse] = []
+    for chat in chats:
+        summary = summaries.get(chat.id)
+        items.append(
+            ChatListItemResponse(
+                id=chat.id,
+                title=chat.title,
+                updated_at=chat.updated_at,
+                sources_count=summary.sources_count if summary else 0,
+                formats=summary.formats if summary else [],
+            )
+        )
     return ChatListResponse(
-        items=[ChatListItemResponse.model_validate(c) for c in chats],
-        total=len(chats),
+        items=items,
+        total=len(items),
+        total_all=total_all,
         limit=MAX_CHATS_PER_USER,
     )
 
@@ -193,6 +212,23 @@ async def get_chat_detail(
         updated_at=chat.updated_at,
         messages=response_messages,
     )
+
+
+@router.patch("/{chat_id}", response_model=ChatListItemResponse)
+async def rename_chat(
+    chat_id: UUID,
+    payload: ChatRenameRequest,
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    chat_service: Annotated[ChatService, Depends(get_chat_service)],
+) -> ChatListItemResponse:
+    updated = await chat_service.rename_chat(
+        db_session,
+        user.user_id,
+        chat_id,
+        title=payload.title,
+    )
+    return ChatListItemResponse.model_validate(updated)
 
 
 @router.delete("/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)

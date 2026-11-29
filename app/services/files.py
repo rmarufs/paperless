@@ -15,7 +15,7 @@ from app.db.session import set_rls_user
 from app.repositories.chunks import ChunkRepository
 from app.repositories.collections import CollectionRepository
 from app.repositories.file_contents import FileContentRepository
-from app.repositories.files import FileRepository
+from app.repositories.files import FileRepository, RecentFileRow
 from app.services.ingestion import (
     ChunkDraft,
     DocumentFormat,
@@ -381,6 +381,22 @@ class FileService:
             items = await _file_repo.list_by_user(session, user_id, collection_id=collection_id)
         used = await _file_repo.count_by_user(session, user_id)
         return items, used, MAX_FILES_PER_USER
+
+    async def list_recent_files(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        *,
+        collection_id: UUID | None = None,
+        limit: int = 2,
+    ) -> list[RecentFileRow]:
+        await set_rls_user(session, user_id)
+        return await _file_repo.list_recent(
+            session,
+            user_id,
+            collection_id=collection_id,
+            limit=limit,
+        )
 
     async def get_file(
         self,

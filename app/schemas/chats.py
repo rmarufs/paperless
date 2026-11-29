@@ -2,12 +2,16 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatMessageSendRequest(BaseModel):
     chat_id: UUID | None = None
     text: str
+
+
+class ChatRenameRequest(BaseModel):
+    title: str
 
 
 class ChatListItemResponse(BaseModel):
@@ -16,11 +20,14 @@ class ChatListItemResponse(BaseModel):
     id: UUID
     title: str
     updated_at: datetime
+    sources_count: int = 0
+    formats: list[str] = Field(default_factory=list)
 
 
 class ChatListResponse(BaseModel):
     items: list[ChatListItemResponse]
     total: int
+    total_all: int = 0
     limit: int
 
 

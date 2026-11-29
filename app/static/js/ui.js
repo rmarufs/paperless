@@ -81,8 +81,10 @@
     window.location.reload();
   }
 
-  function handleLogout(btn) {
-    btn.disabled = true;
+  function performLogout(btn) {
+    if (btn) {
+      btn.disabled = true;
+    }
     var csrf = getCookie("csrf_token");
     fetch("/auth/logout", {
       method: "POST",
@@ -94,6 +96,48 @@
       .then(function () {
         window.location.href = "/login";
       });
+  }
+
+  function handleLogout(btn) {
+    var dialog = document.getElementById("logout-confirm-dialog");
+    if (!dialog || typeof dialog.showModal !== "function") {
+      performLogout(btn);
+      return;
+    }
+
+    if (!dialog.dataset.wired) {
+      dialog.dataset.wired = "true";
+      dialog.addEventListener("click", function (event) {
+        if (event.target !== dialog) {
+          return;
+        }
+        var rect = dialog.getBoundingClientRect();
+        var inside =
+          event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom;
+        if (!inside) {
+          dialog.close("cancel");
+        }
+      });
+    }
+
+    dialog.returnValue = "cancel";
+    dialog.addEventListener(
+      "close",
+      function () {
+        if (dialog.returnValue === "confirm") {
+          performLogout(btn);
+        }
+      },
+      { once: true }
+    );
+    dialog.showModal();
+    var cancelBtn = document.getElementById("logout-cancel-btn");
+    if (cancelBtn) {
+      cancelBtn.focus();
+    }
   }
 
   document.addEventListener("click", function (event) {

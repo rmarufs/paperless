@@ -16,6 +16,8 @@ from app.schemas.files import (
     FileItemResponse,
     FileListResponse,
     FileUpdateRequest,
+    RecentFileItemResponse,
+    RecentFileListResponse,
 )
 from app.services.files import (
     FileErrorCode,
@@ -255,6 +257,40 @@ async def list_files(
         items=[FileItemResponse.model_validate(item) for item in items],
         used=used,
         limit=limit,
+    )
+
+
+@router.get("/recent", response_model=RecentFileListResponse)
+async def list_recent_files(
+    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    file_service: Annotated[FileService, Depends(get_file_service)],
+    collection_id: Annotated[UUID | None, Query()] = None,
+) -> RecentFileListResponse:
+    rows = await file_service.list_recent_files(
+        db_session,
+        user.user_id,
+        collection_id=collection_id,
+        limit=2,
+    )
+    return RecentFileListResponse(
+        items=[
+            RecentFileItemResponse(
+                id=row.file.id,
+                title=row.file.title,
+                format=row.file.format,
+                size_bytes=row.file.size_bytes,
+                status=row.file.status,
+                replace_status=row.file.replace_status,
+                collection_id=row.file.collection_id,
+                collection_name=row.collection_name,
+                collection_is_default=row.collection_is_default,
+                created_at=row.file.created_at,
+                last_opened_at=row.file.last_opened_at,
+                last_opened_from=row.file.last_opened_from,
+            )
+            for row in rows
+        ]
     )
 
 
