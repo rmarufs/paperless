@@ -1,0 +1,38 @@
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Виртуальное окружение
+.venv/
+venv/
+
+# Кэши инструментов
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Playwright
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Временные файлы загрузки и логи
+tmp/
+*.log
+
+# Редакторы и системы
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
