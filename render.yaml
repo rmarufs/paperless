@@ -3,7 +3,7 @@ services:
     name: paperless
     runtime: docker
     plan: free
-    region: frankfurt
+    region: virginia
     branch: main
     autoDeploy: true
     healthCheckPath: /healthz
