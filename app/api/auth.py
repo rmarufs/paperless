@@ -18,6 +18,14 @@ from app.core.cookies import (
     set_preference_cookies,
 )
 from app.core.i18n import resolve_lang, resolve_theme, t
+from app.core.rate_limit import (
+    InMemoryRateLimiter,
+    forgot_password_rate_limit_rules,
+    get_client_ip,
+    get_rate_limiter,
+    login_rate_limit_rules,
+    register_rate_limit_rules,
+)
 from app.db.session import get_db_session
 from app.integrations.auth.types import AuthError, AuthProvider, VerifyLinkType
 from app.schemas.auth import (
@@ -46,7 +54,12 @@ async def register(
     payload: RegisterRequest,
     request: Request,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> RegisterResponse:
+    app_settings = get_active_settings(request)
+    client_ip = get_client_ip(request, trust_proxy=app_settings.TRUST_PROXY)
+    rate_limiter.enforce(register_rate_limit_rules(client_ip))
+
     lang = resolve_lang(request.cookies.get("lang"))
     result = await auth_service.register(payload)
     return RegisterResponse(
@@ -64,10 +77,13 @@ async def login(
     response: Response,
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> UserProfileResponse:
     lang = resolve_lang(request.cookies.get("lang"))
     theme = resolve_theme(request.cookies.get("theme"))
     app_settings = get_active_settings(request)
+    client_ip = get_client_ip(request, trust_proxy=app_settings.TRUST_PROXY)
+    rate_limiter.enforce(login_rate_limit_rules(client_ip, payload.email))
 
     auth_session, profile = await auth_service.login(
         db_session,
@@ -166,7 +182,9 @@ async def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
+    rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> MessageResponse:
+    rate_limiter.enforce(forgot_password_rate_limit_rules(payload.email))
     lang = resolve_lang(request.cookies.get("lang"))
     await auth_service.forgot_password(payload)
     return MessageResponse(message=t("auth.message.password_reset_sent", lang))

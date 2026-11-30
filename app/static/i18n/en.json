@@ -105,6 +105,7 @@
   "files.error.file_missing": "Please select a file to upload.",
   "files.error.invalid_multipart": "Invalid file upload request format.",
   "files.error.invalid_collection_id": "Invalid collection identifier.",
+  "files.error.rate_limit_exceeded": "Too many uploads. Please try again in a minute.",
   "files.error.network": "Request failed. Please try again.",
   "collections.error.collection_not_found": "Collection not found.",
   "collections.error.collection_name_invalid": "Collection name must be between 1 and 40 characters.",
@@ -278,5 +279,15 @@
   "home.empty.processing_sub": "This usually takes a few seconds. The page will update automatically.",
   "home.no_chats.prompt": "Ask your first question, for example:",
   "home.collection_empty.text": "This collection is empty",
-  "home.collection_empty.all_link": "All"
+  "home.collection_empty.all_link": "All",
+  "error.request_too_large": "Request size exceeds the maximum allowed limit (10 MB).",
+  "error.internal_server_error": "An internal server error occurred. Please try again later.",
+  "error.not_found": "Resource not found.",
+  "error.validation": "Please check the submitted data.",
+  "error.page_404.title": "Page not found",
+  "error.page_404.body": "The link may be incorrect or the page may have been removed.",
+  "error.page_404.back_home": "Back to home",
+  "error.page_500.title": "Something went wrong",
+  "error.page_500.body": "An internal error occurred. Please try refreshing the page or returning to the home page.",
+  "error.page_500.back_home": "Back to home"
 }

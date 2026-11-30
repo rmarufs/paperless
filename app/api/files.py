@@ -9,6 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthenticatedUser, current_user, get_active_settings
 from app.core.i18n import resolve_lang
+from app.core.rate_limit import (
+    InMemoryRateLimiter,
+    get_rate_limiter,
+    upload_rate_limit_rules,
+)
 from app.db.session import get_db_session
 from app.schemas.files import (
     FileAcceptedResponse,
@@ -226,7 +231,12 @@ async def upload_file(
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     file_service: Annotated[FileService, Depends(get_file_service)],
     processor: Annotated[FileProcessor, Depends(get_file_processor)],
+    rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> FileAcceptedResponse:
+    rate_limiter.enforce(
+        upload_rate_limit_rules(user.user_id),
+        i18n_key="files.error.rate_limit_exceeded",
+    )
     data, filename, collection_id = await _read_single_file_multipart(request)
     file_row = await file_service.upload_file(
         db_session,
@@ -377,7 +387,12 @@ async def replace_file(
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     file_service: Annotated[FileService, Depends(get_file_service)],
     processor: Annotated[FileProcessor, Depends(get_file_processor)],
+    rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> FileAcceptedResponse:
+    rate_limiter.enforce(
+        upload_rate_limit_rules(user.user_id),
+        i18n_key="files.error.rate_limit_exceeded",
+    )
     data, filename, _ = await _read_single_file_multipart(request)
     file_row = await file_service.replace_file(
         db_session,

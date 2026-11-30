@@ -9,13 +9,15 @@
   };
 
   function setCookie(name, value) {
+    var secureAttr = window.location.protocol === "https:" ? "; Secure" : "";
     document.cookie =
       name +
       "=" +
       encodeURIComponent(value) +
       "; Path=/; Max-Age=" +
       COOKIE_MAX_AGE +
-      "; SameSite=Lax";
+      "; SameSite=Lax" +
+      secureAttr;
   }
 
   function getCookie(name) {

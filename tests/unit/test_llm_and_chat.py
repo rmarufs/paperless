@@ -368,6 +368,7 @@ def test_make_chat_title_truncates_by_word_and_production_forbids_fake_llm() -> 
         ENV="production",
         AUTH_PROVIDER="supabase",
         LLM_PROVIDER="openrouter",
+        OPENROUTER_API_KEY="sk-or-test-key",
         SECRET_KEY="x" * 32,
     )
     assert isinstance(create_llm_provider(prod_settings), OpenRouterProvider)

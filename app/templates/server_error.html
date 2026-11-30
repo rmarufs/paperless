@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t("error.page_500.title") }} — {{ t("brand.name") }}{% endblock %}
+
+{% block content %}
+<section class="page-container not-found-page">
+  <div class="card not-found-card">
+    <h1 class="not-found-title">{{ t("error.page_500.title") }}</h1>
+    <p class="not-found-body">{{ t("error.page_500.body") }}</p>
+    <a href="/" class="btn soft">{{ t("error.page_500.back_home") }}</a>
+  </div>
+</section>
+{% endblock %}

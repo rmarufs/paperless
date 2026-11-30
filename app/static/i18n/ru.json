@@ -105,6 +105,7 @@
   "files.error.file_missing": "Выберите файл для загрузки.",
   "files.error.invalid_multipart": "Некорректный формат запроса загрузки файла.",
   "files.error.invalid_collection_id": "Некорректный идентификатор коллекции.",
+  "files.error.rate_limit_exceeded": "Слишком много загрузок. Попробуйте через минуту.",
   "files.error.network": "Не удалось выполнить запрос. Попробуйте ещё раз.",
   "collections.error.collection_not_found": "Коллекция не найдена.",
   "collections.error.collection_name_invalid": "Название коллекции должно содержать от 1 до 40 символов.",
@@ -278,5 +279,15 @@
   "home.empty.processing_sub": "Обычно это занимает несколько секунд. Страница обновится сама.",
   "home.no_chats.prompt": "Задайте первый вопрос, например:",
   "home.collection_empty.text": "В этой коллекции пока пусто",
-  "home.collection_empty.all_link": "Все"
+  "home.collection_empty.all_link": "Все",
+  "error.request_too_large": "Размер запроса превышает допустимый предел (10 МБ).",
+  "error.internal_server_error": "Произошла внутренняя ошибка сервера. Попробуйте ещё раз позже.",
+  "error.not_found": "Ресурс не найден.",
+  "error.validation": "Проверьте корректность переданных данных.",
+  "error.page_404.title": "Страница не найдена",
+  "error.page_404.body": "Возможно, адрес указан с ошибкой или страница была удалена.",
+  "error.page_404.back_home": "На главную",
+  "error.page_500.title": "Что-то пошло не так",
+  "error.page_500.body": "Произошла внутренняя ошибка. Попробуйте обновить страницу или вернуться на главную.",
+  "error.page_500.back_home": "На главную"
 }

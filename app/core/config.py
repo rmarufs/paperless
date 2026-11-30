@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Literal
 
 from pydantic import model_validator
@@ -6,15 +7,33 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 EnvType = Literal["development", "test", "production"]
 AuthProviderType = Literal["supabase", "fake"]
 LlmProviderType = Literal["openrouter", "fake"]
-FakeLlmModeType = Literal["scripted", "search"]
+FakeLlmModeType = Literal["", "scripted", "search"]
 
 _DEFAULT_DEV_SECRET_KEY = "dev-insecure-csrf-secret-key"
+_ENV_EXAMPLE_PATH = Path(__file__).resolve().parents[2] / ".env.example"
 DEFAULT_LLM_MODELS = (
     "google/gemma-4-31b-it:free,"
     "baidu/ernie-5.5-flash-preview:free,"
     "nvidia/nemotron-3-ultra-550b-a55b:free,"
     "google/gemma-4-26b-a4b-it:free"
 )
+
+
+def _read_env_example_secret_key(env_example_path: Path = _ENV_EXAMPLE_PATH) -> str | None:
+    if not env_example_path.is_file():
+        return None
+    try:
+        for raw_line in env_example_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == "SECRET_KEY":
+                cleaned = value.strip().strip('"').strip("'")
+                return cleaned or None
+    except OSError:
+        return None
+    return None
 
 
 class Settings(BaseSettings):
@@ -31,7 +50,7 @@ class Settings(BaseSettings):
     TEST_MIGRATION_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless_test"
     AUTH_PROVIDER: AuthProviderType = "supabase"
     LLM_PROVIDER: LlmProviderType = "openrouter"
-    FAKE_LLM_MODE: FakeLlmModeType = "scripted"
+    FAKE_LLM_MODE: FakeLlmModeType = ""
 
     SUPABASE_URL: str = "https://example.supabase.co"
     SUPABASE_ANON_KEY: str = "public-anon-key-placeholder"
@@ -42,6 +61,8 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 60.0
     CHAT_DAILY_LIMIT: int = 30
     MAX_FILE_SIZE_BYTES: int = 9 * 1024 * 1024
+    MAX_REQUEST_BODY_BYTES: int = 10 * 1024 * 1024
+    TRUST_PROXY: bool = False
     APP_BASE_URL: str = "http://localhost:8000"
     SECRET_KEY: str = _DEFAULT_DEV_SECRET_KEY
 
@@ -49,25 +70,42 @@ class Settings(BaseSettings):
     def llm_model_list(self) -> list[str]:
         return [item.strip() for item in self.LLM_MODELS.split(",") if item.strip()]
 
-    @model_validator(mode="after")
-    def validate_production_settings(self) -> Settings:
-        if self.ENV == "production" and (
-            self.AUTH_PROVIDER == "fake"
-            or self.LLM_PROVIDER == "fake"
-            or self.FAKE_LLM_MODE == "search"
-        ):
-            msg = "Fake providers are not allowed when ENV is 'production'."
+    def check_production_settings(self) -> None:
+        if self.ENV != "production":
+            return
+
+        if self.AUTH_PROVIDER == "fake":
+            msg = "Fake providers are not allowed when ENV is 'production': AUTH_PROVIDER=fake."
             raise ValueError(msg)
-        if self.ENV == "production" and (
-            not self.SECRET_KEY
-            or self.SECRET_KEY == _DEFAULT_DEV_SECRET_KEY
-            or len(self.SECRET_KEY) < 32
-        ):
+        if self.LLM_PROVIDER == "fake":
+            msg = "Fake providers are not allowed when ENV is 'production': LLM_PROVIDER=fake."
+            raise ValueError(msg)
+        if self.FAKE_LLM_MODE:
             msg = (
-                "SECRET_KEY is required and must be at least 32 characters "
-                "long when ENV is 'production'."
+                "Fake providers are not allowed when ENV is 'production': "
+                f"FAKE_LLM_MODE='{self.FAKE_LLM_MODE}' must be empty."
             )
             raise ValueError(msg)
+
+        secret_value = self.SECRET_KEY.strip()
+        forbidden_secrets = {_DEFAULT_DEV_SECRET_KEY}
+        example_secret = _read_env_example_secret_key()
+        if example_secret:
+            forbidden_secrets.add(example_secret)
+        if not secret_value or secret_value in forbidden_secrets or len(secret_value) < 32:
+            msg = (
+                "SECRET_KEY is required, must not match .env.example or the default dev key, "
+                "and must be at least 32 characters long when ENV is 'production'."
+            )
+            raise ValueError(msg)
+
+        if not self.OPENROUTER_API_KEY.strip():
+            msg = "OPENROUTER_API_KEY is required when ENV is 'production'."
+            raise ValueError(msg)
+
+    @model_validator(mode="after")
+    def validate_production_settings(self) -> Settings:
+        self.check_production_settings()
         return self
 
     @property

@@ -115,9 +115,11 @@ async def test_ui_showcase_returns_404_in_production(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prod_settings = Settings(
+        _env_file=None,
         ENV="production",
         AUTH_PROVIDER="supabase",
         LLM_PROVIDER="openrouter",
+        OPENROUTER_API_KEY="sk-or-test-key",
         SECRET_KEY="x" * 32,
     )
     prod_app = create_app(prod_settings)
@@ -127,6 +129,11 @@ async def test_ui_showcase_returns_404_in_production(
     assert response.status_code == 404
 
     monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "openrouter")
+    monkeypatch.setattr(settings, "FAKE_LLM_MODE", "")
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "sk-or-test-key")
+    monkeypatch.setattr(settings, "SECRET_KEY", "x" * 32)
     default_app = create_app()
     transport_default = ASGITransport(app=default_app)
     async with AsyncClient(transport=transport_default, base_url="http://test") as client:

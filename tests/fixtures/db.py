@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import settings
+from app.core.rate_limit import InMemoryRateLimiter
 from app.db.session import get_db_session
 from app.integrations.auth.fake import FakeAuthProvider
 from app.integrations.llm.fake import FakeLLMProvider
@@ -179,7 +180,7 @@ def _get_free_port() -> int:
 @pytest.fixture(scope="session")
 def _live_server_bundle(
     migrated_test_db: None,
-) -> Iterator[tuple[str, FakeAuthProvider, FakeLLMProvider]]:
+) -> Iterator[tuple[str, FakeAuthProvider, FakeLLMProvider, InMemoryRateLimiter]]:
     _ = migrated_test_db
     port = _get_free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -217,7 +218,7 @@ def _live_server_bundle(
         msg = f"Live test server failed to start on port {port}"
         raise RuntimeError(msg)
 
-    yield base_url, fake_auth, fake_llm
+    yield base_url, fake_auth, fake_llm, application.state.rate_limiter
 
     server.should_exit = True
     thread.join(timeout=5.0)
@@ -225,23 +226,30 @@ def _live_server_bundle(
 
 @pytest.fixture(scope="session")
 def live_server_url(
-    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider],
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider, InMemoryRateLimiter],
 ) -> str:
     return _live_server_bundle[0]
 
 
 @pytest.fixture(scope="session")
 def live_fake_auth(
-    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider],
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider, InMemoryRateLimiter],
 ) -> FakeAuthProvider:
     return _live_server_bundle[1]
 
 
 @pytest.fixture(scope="session")
 def live_fake_llm(
-    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider],
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider, InMemoryRateLimiter],
 ) -> FakeLLMProvider:
     return _live_server_bundle[2]
+
+
+@pytest.fixture(scope="session")
+def live_rate_limiter(
+    _live_server_bundle: tuple[str, FakeAuthProvider, FakeLLMProvider, InMemoryRateLimiter],
+) -> InMemoryRateLimiter:
+    return _live_server_bundle[3]
 
 
 # sync_playwright запускает собственный цикл asyncio в текущем потоке, поэтому браузер
