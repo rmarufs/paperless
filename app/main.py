@@ -1,4 +1,5 @@
 import logging
+import mimetypes
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -38,6 +39,8 @@ from app.web.pages import router as pages_router
 from app.web.pages import templates
 
 logger = logging.getLogger(__name__)
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 

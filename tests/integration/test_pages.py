@@ -145,3 +145,59 @@ async def test_ui_showcase_returns_404_in_production(
     async with AsyncClient(transport=transport_default, base_url="http://test") as client:
         response_default = await client.get("/_ui")
     assert response_default.status_code == 404
+
+
+async def test_favicon_ico_and_webmanifest(test_app: FastAPI) -> None:
+    transport = ASGITransport(app=test_app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        ico_resp = await client.get("/favicon.ico")
+        manifest_resp = await client.get("/static/site.webmanifest")
+
+    assert ico_resp.status_code == 200
+    assert ico_resp.headers["content-type"].split(";")[0].strip() in {
+        "image/x-icon",
+        "image/vnd.microsoft.icon",
+    }
+    assert len(ico_resp.content) > 0
+
+    assert manifest_resp.status_code == 200
+    assert (
+        manifest_resp.headers["content-type"].split(";")[0].strip() == "application/manifest+json"
+    )
+    manifest = manifest_resp.json()
+    assert manifest["name"] == "Paperless"
+    assert manifest["short_name"] == "Paperless"
+    assert manifest["display"] == "standalone"
+    assert manifest["theme_color"] == "#6B7A44"
+    assert manifest["background_color"] == "#FBFAF6"
+    assert len(manifest["icons"]) == 3
+    assert {icon["src"] for icon in manifest["icons"]} == {
+        "/static/icons/icon-192.png",
+        "/static/icons/icon-512.png",
+        "/static/icons/icon-maskable-512.png",
+    }
+
+
+async def test_home_and_login_include_icon_and_manifest_tags(test_app: FastAPI) -> None:
+    transport = ASGITransport(app=test_app)
+    cookies = _auth_cookies_for_test_app(test_app)
+
+    async with AsyncClient(transport=transport, base_url="http://test", cookies=cookies) as client:
+        home_resp = await client.get("/")
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        login_resp = await client.get("/login")
+
+    for resp in (home_resp, login_resp):
+        assert resp.status_code == 200
+        assert '<link rel="manifest" href="/static/site.webmanifest">' in resp.text
+        assert (
+            '<link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">' in resp.text
+        )
+        assert (
+            '<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">'
+            in resp.text
+        )
+        assert (
+            '<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">' in resp.text
+        )
+        assert '<meta name="theme-color" content="#6B7A44">' in resp.text

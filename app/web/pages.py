@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +23,14 @@ from app.services.viewer import (
 router = APIRouter()
 
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+_FAVICON_ICO_PATH = Path(__file__).resolve().parents[1] / "static" / "icons" / "favicon.ico"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico() -> FileResponse:
+    return FileResponse(_FAVICON_ICO_PATH, media_type="image/x-icon")
+
 
 SectionType = Literal["home", "files", "chat", "ui", "auth"]
 

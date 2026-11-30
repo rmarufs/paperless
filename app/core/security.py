@@ -256,6 +256,11 @@ def build_fallback_500_html(lang: str) -> HTMLResponse:
         f'<meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{title} — {brand}</title>"
+        f'<link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">'
+        f'<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">'
+        f'<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">'
+        f'<link rel="manifest" href="/static/site.webmanifest">'
+        f'<meta name="theme-color" content="#6B7A44">'
         f'<link rel="stylesheet" href="/static/css/tokens.css">'
         f'<link rel="stylesheet" href="/static/css/base.css">'
         f'<link rel="stylesheet" href="/static/css/components.css">'
