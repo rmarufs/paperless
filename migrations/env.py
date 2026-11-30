@@ -6,15 +6,24 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.db.models import Base
+
+
+def resolve_migration_database_url(app_settings: Settings | None = None) -> str:
+    cfg = app_settings or settings
+    return cfg.effective_migration_database_url
+
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", settings.MIGRATION_DATABASE_URL)
+config.set_main_option(
+    "sqlalchemy.url",
+    resolve_migration_database_url().replace("%", "%%"),
+)
 
 target_metadata = Base.metadata
 

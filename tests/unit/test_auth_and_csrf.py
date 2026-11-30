@@ -1,12 +1,14 @@
 import logging
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from app.core.csrf import generate_csrf_token, is_origin_allowed, verify_csrf_token
 from app.integrations.auth import (
@@ -15,6 +17,7 @@ from app.integrations.auth import (
     FakeAuthProvider,
     SupabaseAuthProvider,
 )
+from app.integrations.auth.jwt_verifier import jwk_dict_from_public_key
 
 
 async def test_jwt_verification_valid_foreign_signature_expired_wrong_aud() -> None:
@@ -222,3 +225,136 @@ async def test_fake_auth_without_store_path_creates_no_file(
     assert token_hash is not None
     await provider.verify_email_link(token_hash, "signup")
     assert os.listdir(tmp_path) == []
+
+
+def _make_jwt_claims(user_id_str: str, *, expires_delta_seconds: int = 3600) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    return {
+        "sub": user_id_str,
+        "aud": "authenticated",
+        "email": "user@example.com",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=expires_delta_seconds)).timestamp()),
+        "user_metadata": {
+            "first_name": "Анна",
+            "last_name": "Петрова",
+            "profession": "Юрист",
+        },
+    }
+
+
+@pytest.mark.parametrize("algorithm", ["ES256", "RS256"])
+async def test_supabase_jwks_verifies_es256_and_rs256_via_mock_transport(
+    algorithm: str,
+) -> None:
+    if algorithm == "ES256":
+        private_key: Any = ec.generate_private_key(ec.SECP256R1())
+        foreign_key: Any = ec.generate_private_key(ec.SECP256R1())
+        kid = "supabase-ec-key-1"
+    else:
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        foreign_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        kid = "supabase-rsa-key-1"
+
+    jwk_entry = jwk_dict_from_public_key(private_key.public_key(), kid=kid, algorithm=algorithm)
+    jwks_requests = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal jwks_requests
+        assert request.url.path == "/auth/v1/.well-known/jwks.json"
+        jwks_requests += 1
+        return httpx.Response(status_code=200, json={"keys": [jwk_entry]})
+
+    provider = SupabaseAuthProvider(
+        supabase_url="https://paperless-dev.supabase.co",
+        supabase_anon_key="test-anon-key",
+        app_base_url="https://paperless.onrender.com",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    user_id = uuid4()
+    valid_token = jwt.encode(
+        _make_jwt_claims(str(user_id)),
+        private_key,
+        algorithm=algorithm,
+        headers={"kid": kid},
+    )
+
+    assert await provider.get_user_id(valid_token) == user_id
+    # Second verification reuses cached JWKS
+    assert await provider.get_user_id(valid_token) == user_id
+    assert jwks_requests == 1
+
+    # Foreign signature is rejected
+    foreign_token = jwt.encode(
+        _make_jwt_claims(str(user_id)),
+        foreign_key,
+        algorithm=algorithm,
+        headers={"kid": kid},
+    )
+    with pytest.raises(AuthError) as exc_foreign:
+        await provider.get_user_id(foreign_token)
+    assert exc_foreign.value.code == AuthErrorCode.INVALID_TOKEN
+
+    # Symmetric HS256 token is rejected (algorithm confusion guard)
+    hs256_token = jwt.encode(
+        _make_jwt_claims(str(user_id)),
+        "some-symmetric-secret-32-bytes-long",
+        algorithm="HS256",
+        headers={"kid": kid},
+    )
+    with pytest.raises(AuthError) as exc_hs256:
+        await provider.get_user_id(hs256_token)
+    assert exc_hs256.value.code == AuthErrorCode.INVALID_TOKEN
+
+
+async def test_supabase_signup_empty_identities_maps_to_user_already_exists() -> None:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/auth/v1/signup"
+        assert (
+            request.url.params.get("redirect_to") == "https://paperless.onrender.com/auth/confirm"
+        )
+        return httpx.Response(
+            status_code=200,
+            json={
+                "id": str(uuid4()),
+                "email": "existing@example.com",
+                "identities": [],
+            },
+        )
+
+    provider = SupabaseAuthProvider(
+        supabase_url="https://paperless-dev.supabase.co",
+        supabase_anon_key="test-anon-key",
+        app_base_url="https://paperless.onrender.com",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    with pytest.raises(AuthError) as exc_info:
+        await provider.sign_up(
+            email="existing@example.com",
+            password="Password123!",
+            first_name="Анна",
+            last_name="Петрова",
+            profession="Юрист",
+        )
+    assert exc_info.value.code == AuthErrorCode.USER_ALREADY_EXISTS
+
+
+async def test_supabase_refresh_token_already_used_maps_to_invalid_token() -> None:
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code=400,
+            json={"error_code": "refresh_token_already_used", "msg": "Already used"},
+        )
+
+    provider = SupabaseAuthProvider(
+        supabase_url="https://paperless-dev.supabase.co",
+        supabase_anon_key="test-anon-key",
+        app_base_url="https://paperless.onrender.com",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    with pytest.raises(AuthError) as exc_info:
+        await provider.refresh("used-refresh-token")
+    assert exc_info.value.code == AuthErrorCode.INVALID_TOKEN

@@ -13,6 +13,7 @@ from app.integrations.auth.types import AuthError, AuthErrorCode
 logger = logging.getLogger(__name__)
 
 JwksLoader = Callable[[], Awaitable[dict[str, Any]]]
+ALLOWED_ASYMMETRIC_ALGORITHMS: frozenset[str] = frozenset({"ES256", "RS256"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,25 +41,42 @@ class JwksVerifier:
             self._cached_jwk_set = PyJWKSet.from_dict(raw_jwks)
         return self._cached_jwk_set
 
-    async def _resolve_signing_key(self, token: str) -> PyJWK:
+    @staticmethod
+    def _match_key(jwk_set: PyJWKSet, kid: str | None, token_alg: str) -> PyJWK | None:
+        for key in jwk_set.keys:
+            if kid is not None and key.key_id != kid:
+                continue
+            key_alg = key.algorithm_name
+            if key_alg is not None and key_alg != token_alg:
+                continue
+            return key
+        return None
+
+    async def _resolve_signing_key(self, token: str) -> tuple[PyJWK, str]:
         try:
             unverified_header = jwt.get_unverified_header(token)
         except jwt.PyJWTError as exc:
             logger.debug("Malformed JWT header: %s", exc)
             raise AuthError(AuthErrorCode.INVALID_TOKEN, "Malformed JWT header") from exc
 
-        kid = unverified_header.get("kid")
+        token_alg = unverified_header.get("alg")
+        if not isinstance(token_alg, str) or token_alg not in ALLOWED_ASYMMETRIC_ALGORITHMS:
+            logger.debug("Unsupported JWT algorithm: %s", token_alg)
+            raise AuthError(AuthErrorCode.INVALID_TOKEN, "Unsupported JWT algorithm")
+
+        raw_kid = unverified_header.get("kid")
+        kid = str(raw_kid) if raw_kid is not None else None
         jwk_set = await self._get_jwk_set(force_refresh=False)
 
-        for key in jwk_set.keys:
-            if kid is None or key.key_id == kid:
-                return key
+        matched = self._match_key(jwk_set, kid, token_alg)
+        if matched is not None:
+            return matched, token_alg
 
         # Refresh cache once in case keys rotated
         jwk_set = await self._get_jwk_set(force_refresh=True)
-        for key in jwk_set.keys:
-            if kid is None or key.key_id == kid:
-                return key
+        matched = self._match_key(jwk_set, kid, token_alg)
+        if matched is not None:
+            return matched, token_alg
 
         raise AuthError(AuthErrorCode.INVALID_TOKEN, "Signing key not found in JWKS")
 
@@ -66,8 +84,7 @@ class JwksVerifier:
         if not access_token:
             raise AuthError(AuthErrorCode.INVALID_TOKEN, "Empty access token")
 
-        signing_key = await self._resolve_signing_key(access_token)
-        alg = signing_key.algorithm_name or "RS256"
+        signing_key, alg = await self._resolve_signing_key(access_token)
 
         try:
             payload: dict[str, Any] = jwt.decode(

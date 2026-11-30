@@ -40,7 +40,7 @@ def is_json_error_path(path: str) -> bool:
         path == "/api"
         or path.startswith("/api/")
         or (path.startswith("/auth/") and path != "/auth/confirm")
-        or path in {"/health", "/openapi.json"}
+        or path in {"/health", "/healthz", "/openapi.json"}
     )
 
 

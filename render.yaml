@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: paperless
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENV
+        value: production
+      - key: AUTH_PROVIDER
+        value: supabase
+      - key: LLM_PROVIDER
+        value: openrouter
+      - key: TRUST_PROXY
+        value: "true"
+      - key: LLM_MODELS
+        value: baidu/ernie-5.5-flash-preview:free,nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free
+      - key: CHAT_DAILY_LIMIT
+        value: "30"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: MIGRATION_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: APP_BASE_URL
+        sync: false

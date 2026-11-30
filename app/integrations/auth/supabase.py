@@ -85,7 +85,7 @@ def map_supabase_error(
         "bad_jwt",
         "invalid_token",
         "refresh_token_not_found",
-        " refresh_token_already_used",
+        "refresh_token_already_used",
         "flow_state_expired",
     } or status_code in {401, 403}:
         return AuthError(AuthErrorCode.INVALID_TOKEN)
@@ -227,6 +227,9 @@ class SupabaseAuthProvider:
         user_dict = data.get("user") if isinstance(data.get("user"), dict) else data
         if not isinstance(user_dict, dict) or "id" not in user_dict:
             raise AuthError(AuthErrorCode.SERVICE_UNAVAILABLE, "Invalid signup response")
+        identities = user_dict.get("identities")
+        if isinstance(identities, list) and len(identities) == 0:
+            raise AuthError(AuthErrorCode.USER_ALREADY_EXISTS)
         return SignUpResult(user=_parse_auth_user(user_dict), session=None)
 
     async def sign_in(self, email: str, password: str) -> AuthSession:

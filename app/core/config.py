@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     ENV: EnvType = "development"
     DATABASE_URL: str = "postgresql+asyncpg://paperless_app@localhost:5432/paperless"
-    MIGRATION_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless"
+    MIGRATION_DATABASE_URL: str = ""
     TEST_DATABASE_URL: str = "postgresql+asyncpg://paperless_app@localhost:5432/paperless_test"
     TEST_MIGRATION_DATABASE_URL: str = "postgresql+asyncpg://localhost:5432/paperless_test"
     AUTH_PROVIDER: AuthProviderType = "supabase"
@@ -113,6 +113,10 @@ class Settings(BaseSettings):
         if self.ENV == "test":
             return self.TEST_DATABASE_URL
         return self.DATABASE_URL
+
+    @property
+    def effective_migration_database_url(self) -> str:
+        return self.MIGRATION_DATABASE_URL.strip() or self.DATABASE_URL
 
 
 def get_settings() -> Settings:

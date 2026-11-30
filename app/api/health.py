@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
 from app.repositories.health import HealthRepository
-from app.schemas.health import HealthResponse
+from app.schemas.health import HealthResponse, HealthzResponse
 from app.services.health import HealthService
 
 router = APIRouter(tags=["health"])
@@ -26,3 +26,13 @@ async def get_health(
     result, http_status = await service.check_health()
     response.status_code = http_status
     return result
+
+
+@router.get("/healthz", response_model=HealthzResponse)
+async def get_healthz(
+    response: Response,
+    service: Annotated[HealthService, Depends(get_health_service)],
+) -> HealthzResponse:
+    result, http_status = await service.check_health()
+    response.status_code = http_status
+    return HealthzResponse(status=result.status)
