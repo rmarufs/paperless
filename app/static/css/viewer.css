@@ -45,7 +45,7 @@ body.viewer-page nav.nav {
 }
 
 .vhd .t1 {
-  font-size: 15.5px;
+  font-size: var(--text-lg);
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -55,12 +55,12 @@ body.viewer-page nav.nav {
 }
 
 .viewer-updating {
-  height: 20px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 9px;
   border-radius: 999px;
   background: var(--wait-soft);
   color: var(--wait);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -69,7 +69,7 @@ body.viewer-page nav.nav {
 }
 
 .vhd .t2 {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   display: flex;
@@ -97,7 +97,7 @@ body.viewer-page nav.nav {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   padding: 0;
   cursor: pointer;
@@ -169,7 +169,7 @@ body.viewer-page nav.nav {
   padding: 18px 20px 32px;
   background: var(--surface);
   font-family: var(--f-doc);
-  font-size: 15px;
+  font-size: var(--text-base);
   line-height: 1.62;
   color: var(--ink);
   overflow-wrap: break-word;
@@ -191,7 +191,7 @@ body.viewer-page nav.nav {
 
 .doc-part-loading {
   font-family: var(--f-ui);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   text-align: center;
   padding: 16px 0;
@@ -210,7 +210,7 @@ body.viewer-page nav.nav {
 
 .doc .pg {
   font-family: var(--f-ui);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -244,21 +244,21 @@ body.viewer-page nav.nav {
 
 .doc h1,
 .doc .doc-h1 {
-  font-size: 20px;
+  font-size: var(--text-title-sm);
 }
 
 .doc h2 {
-  font-size: 17.5px;
+  font-size: var(--text-section);
 }
 
 .doc h3 {
-  font-size: 16px;
+  font-size: var(--text-lg);
 }
 
 .doc h4,
 .doc h5,
 .doc h6 {
-  font-size: 15px;
+  font-size: var(--text-base);
 }
 
 .doc p {
@@ -331,7 +331,7 @@ body.viewer-page nav.nav {
 
 .doc .doc-img {
   font-family: var(--f-ui);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   border: 1px dashed var(--line);
   border-radius: 999px;
@@ -363,7 +363,7 @@ body.viewer-page nav.nav {
   width: max-content;
   min-width: 100%;
   font-family: var(--f-ui);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
@@ -409,7 +409,7 @@ body.viewer-page nav.nav {
   padding: 0 14px;
   border-top: 1px solid var(--line);
   background: var(--surface);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .docbar-frags {
@@ -423,7 +423,7 @@ body.viewer-page nav.nav {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   padding: 4px 6px;
@@ -446,7 +446,7 @@ body.viewer-page nav.nav {
   background: var(--accent-soft);
   color: var(--on-soft);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--text-sm);
   border: 0;
   display: inline-flex;
   align-items: center;
@@ -467,7 +467,7 @@ body.viewer-page nav.nav {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 400;
   text-align: left;
   padding: 7px 10px;
@@ -549,7 +549,7 @@ dialog.toc-dialog::backdrop {
 }
 
 .toc-dialog-title {
-  font-size: 16px;
+  font-size: var(--text-section);
   font-weight: 600;
   color: var(--ink);
 }
@@ -632,7 +632,7 @@ dialog.toc-dialog::backdrop {
   }
 
   .toc-title {
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
     color: var(--ink);
     padding: 0 10px 4px;
@@ -662,7 +662,7 @@ dialog.toc-dialog::backdrop {
     padding: 28px 44px 36px;
     max-width: 740px;
     margin: 0 auto;
-    font-size: 15.5px;
+    font-size: var(--text-lg);
     line-height: 1.65;
   }
 

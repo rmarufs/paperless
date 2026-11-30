@@ -6,7 +6,7 @@
   background: var(--accent-soft);
   color: var(--on-soft);
   font-weight: 500;
-  font-size: 14.5px;
+  font-size: var(--text-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -35,7 +35,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.02em;
   flex-shrink: 0;
@@ -146,16 +146,16 @@
 /* 3. Чип-фильтр (обычный и активный) */
 .chips {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .chip {
-  height: 32px;
-  padding: 0 14px;
+  height: 40px;
+  padding: 0 16px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--text-md);
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
@@ -186,6 +186,12 @@
   width: 100%;
 }
 
+.ask .box:focus-within,
+.ask-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .ask .ph,
 .ask-input {
   flex: 1;
@@ -194,7 +200,12 @@
   outline: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 15px;
+  font-size: var(--text-base);
+}
+
+.ask-input:focus,
+.ask-input:focus-visible {
+  outline: none;
 }
 
 .ask .ph,
@@ -213,15 +224,18 @@
   display: flex;
   align-items: center;
   padding: 0 16px;
-  font-size: 14.5px;
+  font-size: var(--text-base);
   outline: 0;
 }
 
 .in:focus,
 .input:focus,
+.in:focus-visible,
+.input:focus-visible,
 .in.focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
 }
 
 /* 5. Карточка */
@@ -261,10 +275,10 @@
 
 /* 7. Значок статуса (готов, обрабатывается, ошибка) */
 .st {
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 12px;
-  font-size: 11.5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: var(--text-xs);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -300,9 +314,9 @@
 .tabs a,
 .tabs span {
   padding: 0 18px;
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 500;
-  height: 34px;
+  height: 36px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -340,7 +354,7 @@
 }
 
 .ui-theme-title {
-  font-size: 16px;
+  font-size: var(--text-base);
   font-weight: 600;
 }
 
@@ -351,7 +365,7 @@
 }
 
 .ui-label {
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--muted);
 }
@@ -379,7 +393,7 @@
 }
 
 .ui-card-fn {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -387,7 +401,7 @@
 }
 
 .ui-card-sub {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -441,19 +455,19 @@
 }
 
 .auth h1,
-.auth h1,
 .auth h2 {
-  font-size: 22px;
+  font-size: var(--text-title-sm);
   font-weight: 600;
+  line-height: var(--lh-tight);
   margin: 8px 0 0;
   letter-spacing: -0.015em;
 }
 
 .auth .lead {
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
   margin: -6px 0 6px;
-  line-height: 1.45;
+  line-height: var(--lh-base);
 }
 
 .seg {
@@ -467,12 +481,12 @@
 .seg a,
 .seg span {
   flex: 1;
-  height: 34px;
+  height: 36px;
   border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--on-soft);
 }
@@ -492,7 +506,7 @@
 }
 
 .fld label {
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   font-weight: 500;
   padding-left: 14px;
@@ -506,7 +520,7 @@
   display: flex;
   align-items: center;
   padding: 0 16px;
-  font-size: 14.5px;
+  font-size: var(--text-base);
   width: 100%;
 }
 
@@ -532,15 +546,16 @@
 }
 
 .link {
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   color: var(--accent);
   font-weight: 500;
   padding-left: 14px;
+  border-radius: 6px;
 }
 
 .foot {
   margin-top: auto;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
   text-align: center;
 }
@@ -550,9 +565,9 @@
 }
 
 .auth-error {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--err);
-  line-height: 1.4;
+  line-height: 1.45;
   padding-left: 14px;
 }
 
@@ -565,7 +580,7 @@
 
   .authcard {
     flex: 0 0 auto;
-    width: 420px;
+    width: 440px;
     max-width: 100%;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -575,6 +590,11 @@
 
   .authcard .auth {
     padding: 28px 32px 28px;
+  }
+
+  .authcard .auth h1,
+  .authcard .auth h2 {
+    font-size: var(--text-title);
   }
 
   .authcard .foot {
@@ -591,7 +611,7 @@
 
 .not-found-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 440px;
   padding: 28px 28px 24px;
   display: flex;
   flex-direction: column;
@@ -600,15 +620,16 @@
 }
 
 .not-found-title {
-  font-size: 20px;
+  font-size: var(--text-title-sm);
   font-weight: 600;
+  line-height: var(--lh-tight);
   letter-spacing: -0.015em;
 }
 
 .not-found-body {
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--muted);
-  line-height: 1.5;
+  line-height: var(--lh-base);
   margin-bottom: 6px;
 }
 
@@ -665,16 +686,17 @@ dialog.app-dialog::backdrop {
 }
 
 .dialog-title {
-  font-size: 18px;
+  font-size: var(--text-section);
   font-weight: 600;
+  line-height: var(--lh-tight);
   letter-spacing: -0.015em;
   color: var(--ink);
 }
 
 .dialog-body {
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--muted);
-  line-height: 1.45;
+  line-height: var(--lh-base);
   overflow-wrap: anywhere;
 }
 
@@ -736,7 +758,7 @@ dialog.app-dialog::backdrop {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
   text-align: left;
   padding: 9px 12px;

@@ -166,6 +166,20 @@ def test_home_empty_states_full_layout_filters_delete_logout_and_screenshots(
         assert "sample_utf8.txt" in page.locator("#home-recent-list").inner_text()
         assert "Загружен" in page.locator("#home-recent-list").inner_text()
 
+        # Section link "Все файлы →" points to /files.
+        all_files_link = page.locator("#home-recent-all-link")
+        assert all_files_link.is_visible()
+        assert all_files_link.get_attribute("href") == "/files"
+
+        # With 1 recent file, desktop shows dashed upload card in column 2; mobile hides it.
+        upload_card = page.locator("#home-recent-upload-card")
+        if width >= 900:
+            assert upload_card.is_visible()
+            assert "Загрузить файл" in upload_card.inner_text()
+            assert "PDF, Word, Excel, CSV, TXT" in upload_card.inner_text()
+        else:
+            assert not upload_card.is_visible()
+
         # Files exist, 0 chats: "Новый чат" card + italic example + visible FAB.
         page.locator("#home-no-chats").wait_for(state="visible", timeout=10000)
         assert "Задайте первый вопрос" in page.locator("#home-no-chats").inner_text()
@@ -224,12 +238,59 @@ def test_home_empty_states_full_layout_filters_delete_logout_and_screenshots(
 
         if width >= 900:
             assert page.locator("#home-chats-list .cc.new").is_visible()
+            # Chats counter aligns to the right edge of the unified Home grid.
+            grid_align = page.evaluate(
+                """() => {
+                    const recent = document.querySelector("#home-recent-list")
+                        .getBoundingClientRect();
+                    const chats = document.querySelector("#home-chats-list")
+                        .getBoundingClientRect();
+                    const counter = document.querySelector("#home-chats-counter")
+                        .getBoundingClientRect();
+                    return {
+                        recentRight: recent.right,
+                        chatsRight: chats.right,
+                        counterRight: counter.right,
+                    };
+                }"""
+            )
+            assert abs(grid_align["counterRight"] - grid_align["chatsRight"]) <= 2.5
+            assert abs(grid_align["recentRight"] - grid_align["chatsRight"]) <= 2.5
+
+            # Desktop: ⋯ menu button is hidden (opacity 0) until hovering the chat card.
+            first_row = page.locator("#home-chats-list .ch-row").first
+            menu_btn = first_row.locator(".chat-menu-btn")
+            page.mouse.move(0, 0)
+            page.wait_for_timeout(180)
+            opacity_idle = float(
+                menu_btn.evaluate("el => parseFloat(getComputedStyle(el).opacity)")
+            )
+            assert opacity_idle == 0.0
+            first_row.hover()
+            page.wait_for_timeout(200)
+            opacity_hover = float(
+                menu_btn.evaluate("el => parseFloat(getComputedStyle(el).opacity)")
+            )
+            assert opacity_hover == 1.0
+            page.mouse.move(0, 0)
+            page.wait_for_timeout(180)
         else:
+            # Mobile: ⋯ menu button is always visible (opacity 1).
+            first_menu_btn = page.locator("#home-chats-list .ch-row .chat-menu-btn").first
+            opacity_mobile = float(
+                first_menu_btn.evaluate("el => parseFloat(getComputedStyle(el).opacity)")
+            )
+            assert opacity_mobile == 1.0
             # Mobile FAB should sit above the bottom nav bar without overlapping it.
             fab_box = page.locator("#home-chat-fab").bounding_box()
             nav_box = page.locator("nav.nav").bounding_box()
             assert fab_box is not None and nav_box is not None
             assert fab_box["y"] + fab_box["height"] <= nav_box["y"]
+
+        # Chat cards display clean plain-text preview (no [n] markers or Markdown).
+        preview_texts = page.locator("#home-chats-list .ch-preview").all_inner_texts()
+        assert len(preview_texts) >= 1
+        assert all("[1]" not in text and "**" not in text for text in preview_texts)
 
         # Screenshots: full Home (light & dark).
         _set_theme(page, "light")

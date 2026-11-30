@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.chat import Chat, Message, MessageCitation
@@ -34,6 +35,7 @@ class CitationWithFile:
 class ChatCitationSummary:
     sources_count: int
     formats: list[str]
+    preview: str = ""
 
 
 class ChatRepository:
@@ -161,6 +163,31 @@ class ChatRepository:
             )
             for cid in chat_ids
         }
+
+    async def list_last_assistant_contents(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        chat_ids: Sequence[UUID],
+    ) -> dict[UUID, str]:
+        if not chat_ids:
+            return {}
+        stmt = (
+            select(Message.chat_id, Message.content)
+            .ext(distinct_on(Message.chat_id))
+            .where(
+                Message.user_id == user_id,
+                Message.role == "assistant",
+                Message.chat_id.in_(list(chat_ids)),
+            )
+            .order_by(
+                Message.chat_id.asc(),
+                Message.created_at.desc(),
+                Message.id.desc(),
+            )
+        )
+        result = await session.execute(stmt)
+        return {chat_id: str(content or "") for chat_id, content in result.all()}
 
     async def get_by_id(
         self,

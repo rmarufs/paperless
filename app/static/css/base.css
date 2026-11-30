@@ -131,8 +131,8 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family: var(--f-ui);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: var(--text-base);
+  line-height: var(--lh-base);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -167,7 +167,7 @@ p {
 }
 
 .page-title {
-  font-size: 22px;
+  font-size: var(--text-title-sm);
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -185,10 +185,11 @@ p {
 
 .word {
   font-weight: 600;
-  font-size: 21px;
+  font-size: var(--text-title-sm);
   letter-spacing: -0.02em;
   color: var(--ink);
   text-decoration: none;
+  border-radius: 6px;
 }
 
 .word span {
@@ -217,7 +218,7 @@ p {
   color: var(--ink);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1.25;
   white-space: nowrap;
@@ -314,7 +315,7 @@ p {
   }
 
   .site-header .word {
-    font-size: 22px;
+    font-size: var(--text-title-sm);
   }
 
   .site-header .tabs {

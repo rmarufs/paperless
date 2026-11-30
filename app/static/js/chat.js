@@ -502,6 +502,31 @@
       window.location.href = targetUrl;
     }
 
+    function createPendingElement(text) {
+      var pendingEl = document.createElement("div");
+      pendingEl.className = "chat-pending";
+      pendingEl.setAttribute("role", "status");
+      pendingEl.setAttribute("aria-live", "polite");
+
+      var dotsEl = document.createElement("span");
+      dotsEl.className = "chat-pending-dots";
+      dotsEl.setAttribute("aria-hidden", "true");
+      for (var i = 0; i < 3; i += 1) {
+        dotsEl.appendChild(document.createElement("span"));
+      }
+
+      var labelEl = document.createElement("span");
+      labelEl.className = "chat-pending-text";
+      labelEl.textContent = text;
+
+      pendingEl.appendChild(dotsEl);
+      pendingEl.appendChild(labelEl);
+      return {
+        el: pendingEl,
+        textEl: labelEl,
+      };
+    }
+
     function createStatusElement(text, isSearching) {
       var statusEl = document.createElement("div");
       statusEl.className = "chat-status" + (isSearching ? " is-searching" : "");
@@ -605,7 +630,7 @@
       return qEl;
     }
 
-    function renderCompletedAssistantTurn(turnEl, payload) {
+    function renderCompletedAssistantTurn(turnEl, payload, animateSources) {
       turnEl.textContent = "";
       var citations = Array.isArray(payload.citations) ? payload.citations : [];
       var content = String(payload.content || "");
@@ -639,6 +664,9 @@
       var srcsEl = null;
       if (citations.length > 0) {
         srcsEl = buildSourcesContainer(citations);
+        if (animateSources) {
+          srcsEl.classList.add("is-entering");
+        }
         answerEl.appendChild(srcsEl);
         wireInlineCitations(contentEl, citations, srcsEl);
       }
@@ -790,9 +818,18 @@
         });
     }
 
-    function resetToNewChat(shouldFocus) {
-      if (state.isStreaming && state.abortController) {
+    function stopActiveStream() {
+      if (typeof state.stopTypewriter === "function") {
+        state.stopTypewriter();
+      }
+      if (state.abortController) {
         state.abortController.abort();
+      }
+    }
+
+    function resetToNewChat(shouldFocus) {
+      if (state.isStreaming) {
+        stopActiveStream();
       }
       closeInlineRename();
       state.chatId = null;
@@ -858,11 +895,22 @@
       return remainder;
     }
 
+    function prefersReducedMotion() {
+      return Boolean(
+        window.matchMedia &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+    }
+
     function sendQuestion(rawText) {
       var text = String(rawText || "").trim();
       if (!text || text.length > MAX_CHARS || state.isStreaming) {
         return;
       }
+
+      var BASE_TYPEWRITER_CPS = 60;
+      var MAX_TYPEWRITER_LAG_SEC = 1.5;
+      var reducedMotion = prefersReducedMotion();
 
       clearFailedTurn();
       setMessagesVisible(true);
@@ -880,20 +928,164 @@
       var turnEl = document.createElement("div");
       turnEl.className = "chat-turn";
 
-      var statusSlot = null;
+      var pending = createPendingElement(tr("chat.status.thinking"));
+      var pendingHideTimer = null;
+      var hasReceivedDelta = false;
+      turnEl.appendChild(pending.el);
+
       var answerEl = document.createElement("div");
       answerEl.className = "a";
+      answerEl.hidden = true;
       var streamContentEl = document.createElement("div");
       streamContentEl.className = "a-content is-streaming";
+      var streamTextEl = document.createElement("span");
+      streamTextEl.className = "stream-text";
+      streamContentEl.appendChild(streamTextEl);
+      var cursorEl = null;
+      if (!reducedMotion) {
+        cursorEl = document.createElement("span");
+        cursorEl.className = "stream-cursor";
+        cursorEl.setAttribute("aria-hidden", "true");
+        streamContentEl.appendChild(cursorEl);
+      }
       answerEl.appendChild(streamContentEl);
       turnEl.appendChild(answerEl);
       msgsEl.appendChild(turnEl);
       scrollToBottom(true);
 
-      var streamedText = "";
+      var queuedText = "";
+      var displayedCount = 0;
+      var carry = 0;
+      var rafId = null;
+      var lastFrameTs = 0;
+      var donePayload = null;
       var finished = false;
+      var finalized = false;
+      var stopped = false;
       var hadError = false;
       var createdChatId = state.chatId;
+
+      function dismissPending(immediate) {
+        if (pendingHideTimer !== null) {
+          window.clearTimeout(pendingHideTimer);
+          pendingHideTimer = null;
+        }
+        if (!pending.el || !pending.el.parentNode) {
+          return;
+        }
+        if (immediate || reducedMotion) {
+          pending.el.parentNode.removeChild(pending.el);
+          return;
+        }
+        pending.el.classList.add("is-hiding");
+        pendingHideTimer = window.setTimeout(function () {
+          pendingHideTimer = null;
+          if (pending.el && pending.el.parentNode) {
+            pending.el.parentNode.removeChild(pending.el);
+          }
+        }, 170);
+      }
+
+      function clearCursorAndRaf() {
+        dismissPending(true);
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (cursorEl && cursorEl.parentNode) {
+          cursorEl.parentNode.removeChild(cursorEl);
+        }
+      }
+
+      function finishStreamState() {
+        state.isStreaming = false;
+        state.abortController = null;
+        state.stopTypewriter = null;
+        updateInputControls();
+      }
+
+      function finalizeCompletedTurn(payload) {
+        if (finalized || stopped) {
+          return;
+        }
+        finalized = true;
+        clearCursorAndRaf();
+
+        state.chatId = payload.chat_id || createdChatId;
+        state.hasMessages = true;
+        state.updatedAt = new Date().toISOString();
+
+        renderCompletedAssistantTurn(turnEl, payload, !reducedMotion);
+        updateHeader();
+        updatePlaceholder();
+
+        if (mode === "full" && state.chatId) {
+          var nextPath = "/chat/" + encodeURIComponent(state.chatId);
+          if (window.location.pathname !== nextPath) {
+            window.history.replaceState(null, "", nextPath);
+          }
+        } else if (mode === "panel") {
+          writeSideState(true, state.chatId);
+        }
+
+        scrollToBottom(false);
+        fetchQuota();
+        finishStreamState();
+      }
+
+      function stepTypewriter(ts) {
+        rafId = null;
+        if (stopped || finalized) {
+          return;
+        }
+        if (lastFrameTs === 0) {
+          lastFrameTs = ts;
+        }
+        var dt = Math.min(0.05, Math.max(0.004, (ts - lastFrameTs) / 1000));
+        lastFrameTs = ts;
+
+        var backlog = queuedText.length - displayedCount;
+        if (backlog > 0) {
+          var rate = Math.max(BASE_TYPEWRITER_CPS, backlog / MAX_TYPEWRITER_LAG_SEC);
+          carry += rate * dt;
+          var take = Math.min(backlog, Math.floor(carry));
+          if (take > 0) {
+            carry -= take;
+            var nextCount = displayedCount + take;
+            var lastCode = queuedText.charCodeAt(nextCount - 1);
+            if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCount < queuedText.length) {
+              nextCount += 1;
+            }
+            displayedCount = nextCount;
+            streamTextEl.textContent = queuedText.slice(0, displayedCount);
+            scrollToBottom(false);
+          }
+        }
+
+        if (displayedCount < queuedText.length) {
+          rafId = window.requestAnimationFrame(stepTypewriter);
+        } else if (donePayload !== null) {
+          finalizeCompletedTurn(donePayload);
+        }
+      }
+
+      function scheduleTypewriter() {
+        if (stopped || finalized || rafId !== null) {
+          return;
+        }
+        lastFrameTs = 0;
+        rafId = window.requestAnimationFrame(stepTypewriter);
+      }
+
+      state.stopTypewriter = function () {
+        stopped = true;
+        clearCursorAndRaf();
+        if (finished && !finalized) {
+          finalized = true;
+          streamContentEl.classList.remove("is-streaming");
+          finishStreamState();
+        }
+      };
 
       var csrf = getCookie("csrf_token");
       fetch("/api/chats/messages", {
@@ -927,6 +1119,7 @@
                     : tr("chat.error.unavailable"));
                 var canRetry = resp.status !== 429 && code !== "daily_limit_exceeded";
                 hadError = true;
+                clearCursorAndRaf();
                 renderErrorBlock(turnEl, userBubbleEl, text, detail, canRetry);
                 return null;
               });
@@ -934,6 +1127,7 @@
 
           if (!resp.body || !resp.body.getReader) {
             hadError = true;
+            clearCursorAndRaf();
             renderErrorBlock(
               turnEl,
               userBubbleEl,
@@ -949,6 +1143,9 @@
           var buffer = "";
 
           function handleEvent(eventName, payload) {
+            if (stopped) {
+              return;
+            }
             if (eventName === "chat" && payload) {
               createdChatId = payload.chat_id || createdChatId;
               if (!state.title && payload.title) {
@@ -957,46 +1154,40 @@
               state.updatedAt = new Date().toISOString();
               updateHeader();
             } else if (eventName === "status" && payload) {
-              var statusText = payload.text || tr("chat.status.searching", {
-                query: payload.query || "",
-              });
-              if (!statusSlot) {
-                statusSlot = createStatusElement(statusText, true);
-                turnEl.insertBefore(statusSlot, answerEl);
-              } else {
-                var span = statusSlot.querySelector("span:last-child");
-                if (span) {
-                  span.textContent = statusText;
-                }
+              var statusText =
+                payload.text ||
+                tr("chat.status.searching", {
+                  query: payload.query || "",
+                });
+              if (pending.el && pending.el.parentNode && !hasReceivedDelta) {
+                pending.textEl.textContent = statusText;
               }
               scrollToBottom(false);
             } else if (eventName === "delta" && payload && typeof payload.text === "string") {
-              streamedText += payload.text;
-              streamContentEl.textContent = streamedText;
-              scrollToBottom(false);
+              if (!hasReceivedDelta) {
+                hasReceivedDelta = true;
+                dismissPending(false);
+                answerEl.hidden = false;
+              }
+              queuedText += payload.text;
+              if (reducedMotion) {
+                displayedCount = queuedText.length;
+                streamTextEl.textContent = queuedText;
+                scrollToBottom(false);
+              } else {
+                scheduleTypewriter();
+              }
             } else if (eventName === "done" && payload) {
               finished = true;
-              state.chatId = payload.chat_id || createdChatId;
-              state.hasMessages = true;
-              state.updatedAt = new Date().toISOString();
-
-              renderCompletedAssistantTurn(turnEl, payload);
-              updateHeader();
-              updatePlaceholder();
-
-              if (mode === "full" && state.chatId) {
-                var nextPath = "/chat/" + encodeURIComponent(state.chatId);
-                if (window.location.pathname !== nextPath) {
-                  window.history.replaceState(null, "", nextPath);
-                }
-              } else if (mode === "panel") {
-                writeSideState(true, state.chatId);
+              donePayload = payload;
+              if (reducedMotion || displayedCount >= queuedText.length) {
+                finalizeCompletedTurn(payload);
+              } else {
+                scheduleTypewriter();
               }
-
-              scrollToBottom(false);
-              fetchQuota();
             } else if (eventName === "error" && payload) {
               hadError = true;
+              clearCursorAndRaf();
               var errCode = payload.code || "";
               var errDetail = payload.detail || tr("chat.error.unavailable");
               var allowRetry = errCode !== "daily_limit_exceeded";
@@ -1011,8 +1202,9 @@
                 if (buffer.trim()) {
                   parseSseChunk(buffer + "\n\n", handleEvent);
                 }
-                if (!finished && !hadError) {
+                if (!finished && !hadError && !stopped) {
                   hadError = true;
+                  clearCursorAndRaf();
                   renderErrorBlock(
                     turnEl,
                     userBubbleEl,
@@ -1032,18 +1224,21 @@
           return pump();
         })
         .catch(function (err) {
+          clearCursorAndRaf();
           if (err && err.name === "AbortError") {
-            if (turnEl.parentNode) {
-              turnEl.parentNode.removeChild(turnEl);
-            }
-            if (userBubbleEl.parentNode) {
-              userBubbleEl.parentNode.removeChild(userBubbleEl);
-            }
-            if (!state.hasMessages) {
-              state.title = null;
-              state.updatedAt = null;
-              setMessagesVisible(false);
-              updateHeader();
+            if (!finished) {
+              if (turnEl.parentNode) {
+                turnEl.parentNode.removeChild(turnEl);
+              }
+              if (userBubbleEl.parentNode) {
+                userBubbleEl.parentNode.removeChild(userBubbleEl);
+              }
+              if (!state.hasMessages) {
+                state.title = null;
+                state.updatedAt = null;
+                setMessagesVisible(false);
+                updateHeader();
+              }
             }
             return;
           }
@@ -1051,9 +1246,10 @@
           renderErrorBlock(turnEl, userBubbleEl, text, tr("chat.error.network"), true);
         })
         .finally(function () {
-          state.isStreaming = false;
-          state.abortController = null;
-          updateInputControls();
+          if (hadError || stopped || finalized || !finished) {
+            clearCursorAndRaf();
+            finishStreamState();
+          }
         });
     }
 
@@ -1125,9 +1321,7 @@
       formEl.addEventListener("submit", function (event) {
         event.preventDefault();
         if (state.isStreaming) {
-          if (state.abortController) {
-            state.abortController.abort();
-          }
+          stopActiveStream();
           return;
         }
         if (inputEl) {
@@ -1157,8 +1351,8 @@
           ? "/chat/" + encodeURIComponent(state.chatId)
           : "/chat";
       } else if (action === "close") {
-        if (state.isStreaming && state.abortController) {
-          state.abortController.abort();
+        if (state.isStreaming) {
+          stopActiveStream();
         }
         writeSideState(false, null);
         rootEl.hidden = true;

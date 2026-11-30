@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import pytest
 import uvicorn
@@ -20,6 +21,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+import app.db.session as db_session_module
+import app.main as main_module
 from app.core.config import settings
 from app.core.rate_limit import InMemoryRateLimiter
 from app.db.session import get_db_session
@@ -32,10 +35,58 @@ type PlaywrightRunner = Callable[[Callable[[Page], None]], None]
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+def assert_test_database_url(database_url: str, *, label: str = "database") -> None:
+    db_name = urlparse(database_url).path.lstrip("/")
+    if "test" not in db_name.lower():
+        msg = (
+            f"Refusing to run tests against non-test database {db_name!r} ({label}). "
+            "Test database name must contain 'test' (e.g. paperless_test)."
+        )
+        raise RuntimeError(msg)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _guard_test_database_only() -> Iterator[None]:
+    """Guarantee no test or accidental create_app() call can connect to a non-test database."""
+    assert_test_database_url(settings.TEST_DATABASE_URL, label="TEST_DATABASE_URL")
+    assert_test_database_url(
+        settings.TEST_MIGRATION_DATABASE_URL,
+        label="TEST_MIGRATION_DATABASE_URL",
+    )
+
+    guard_engine = _create_app_role_engine(settings.TEST_MIGRATION_DATABASE_URL)
+    guard_session_maker = async_sessionmaker(
+        bind=guard_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    prev_engine = db_session_module.engine
+    prev_session_maker = db_session_module.async_session_maker
+    prev_main_engine = main_module.engine
+    prev_main_session_maker = main_module.async_session_maker
+
+    db_session_module.engine = guard_engine
+    db_session_module.async_session_maker = guard_session_maker
+    main_module.engine = guard_engine
+    main_module.async_session_maker = guard_session_maker
+    try:
+        yield
+    finally:
+        db_session_module.engine = prev_engine
+        db_session_module.async_session_maker = prev_session_maker
+        main_module.engine = prev_main_engine
+        main_module.async_session_maker = prev_main_session_maker
+        guard_engine.sync_engine.dispose()
+
+
 def run_alembic_command(
     action: Literal["upgrade", "downgrade"],
     revision: str = "head",
 ) -> None:
+    assert_test_database_url(
+        settings.TEST_MIGRATION_DATABASE_URL,
+        label="TEST_MIGRATION_DATABASE_URL",
+    )
     previous_migration_url = settings.MIGRATION_DATABASE_URL
     settings.MIGRATION_DATABASE_URL = settings.TEST_MIGRATION_DATABASE_URL
     try:
@@ -59,6 +110,7 @@ def _create_app_role_engine(
     database_url: str,
     connect_timeout: float | None = None,
 ) -> AsyncEngine:
+    assert_test_database_url(database_url, label="app_role_engine")
     connect_args = {"timeout": connect_timeout} if connect_timeout is not None else {}
     test_engine = create_async_engine(
         database_url,
@@ -76,6 +128,7 @@ def _create_app_role_engine(
 
 
 async def _truncate_all_app_tables(owner_url: str) -> None:
+    assert_test_database_url(owner_url, label="truncate_all_app_tables")
     owner_engine = create_async_engine(owner_url, poolclass=pool.NullPool)
     try:
         async with owner_engine.begin() as conn:

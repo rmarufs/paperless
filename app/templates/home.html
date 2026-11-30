@@ -98,16 +98,19 @@
 
   <!-- Recent files section -->
   <section class="home-sec" id="home-recent-section" hidden>
-    <h4><span>{{ t("home.recent.title") }}</span></h4>
+    <div class="home-sec-head">
+      <h2 class="home-sec-title">{{ t("home.recent.title") }}</h2>
+      <a href="/files" class="home-sec-link" id="home-recent-all-link">{{ t("home.recent.all_files") }}</a>
+    </div>
     <div class="home-recent-list" id="home-recent-list"></div>
   </section>
 
   <!-- Chats section -->
   <section class="home-sec" id="home-chats-section" hidden>
-    <h4>
-      <span>{{ t("home.chats.title") }}</span>
-      <em id="home-chats-counter"></em>
-    </h4>
+    <div class="home-sec-head">
+      <h2 class="home-sec-title">{{ t("home.chats.title") }}</h2>
+      <span class="home-sec-meta" id="home-chats-counter"></span>
+    </div>
 
     <!-- Empty state 3: Files exist, 0 chats -->
     <div class="home-no-chats" id="home-no-chats" hidden>
@@ -144,9 +147,12 @@
   title="{{ t('home.fab.aria') }}"
   hidden
 >
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-    <path d="M4 11.5C4 7.4 7.6 4.5 12 4.5s8 2.9 8 7-3.6 7-8 7c-1 0-2-.15-2.9-.43L5 19.5l1.2-3.3C4.8 15 4 13.3 4 11.5Z"/>
-  </svg>
+  <span class="fab-label" aria-hidden="true">{{ t("home.fab.label") }}</span>
+  <span class="fab-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 11.5C4 7.4 7.6 4.5 12 4.5s8 2.9 8 7-3.6 7-8 7c-1 0-2-.15-2.9-.43L5 19.5l1.2-3.3C4.8 15 4 13.3 4 11.5Z"/>
+    </svg>
+  </span>
 </a>
 
 <!-- Chat item popover menu -->

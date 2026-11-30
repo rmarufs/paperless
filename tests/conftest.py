@@ -1,4 +1,5 @@
 from tests.fixtures.db import (
+    _guard_test_database_only,
     _live_server_bundle,
     app_session_maker,
     live_fake_auth,
@@ -12,6 +13,7 @@ from tests.fixtures.db import (
 )
 
 __all__ = [
+    "_guard_test_database_only",
     "_live_server_bundle",
     "app_session_maker",
     "live_fake_auth",

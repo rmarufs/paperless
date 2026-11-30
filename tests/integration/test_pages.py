@@ -112,6 +112,7 @@ async def test_html_lang_and_data_theme_come_from_cookies(
 
 
 async def test_ui_showcase_returns_404_in_production(
+    test_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prod_settings = Settings(
@@ -122,7 +123,11 @@ async def test_ui_showcase_returns_404_in_production(
         OPENROUTER_API_KEY="sk-or-test-key",
         SECRET_KEY="x" * 32,
     )
-    prod_app = create_app(prod_settings)
+    prod_app = create_app(
+        prod_settings,
+        session_factory=test_app.state.session_factory,
+    )
+    prod_app.dependency_overrides = dict(test_app.dependency_overrides)
     transport = ASGITransport(app=prod_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/_ui")
@@ -134,7 +139,8 @@ async def test_ui_showcase_returns_404_in_production(
     monkeypatch.setattr(settings, "FAKE_LLM_MODE", "")
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "sk-or-test-key")
     monkeypatch.setattr(settings, "SECRET_KEY", "x" * 32)
-    default_app = create_app()
+    default_app = create_app(session_factory=test_app.state.session_factory)
+    default_app.dependency_overrides = dict(test_app.dependency_overrides)
     transport_default = ASGITransport(app=default_app)
     async with AsyncClient(transport=transport_default, base_url="http://test") as client:
         response_default = await client.get("/_ui")

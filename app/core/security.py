@@ -10,8 +10,11 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.auth import get_active_settings
+from app.core.cookies import CSRF_COOKIE_NAME, set_auth_cookies, set_csrf_cookie
+from app.core.csrf import generate_csrf_token, validate_csrf_request, verify_csrf_token
 from app.core.i18n import resolve_lang, t
 from app.core.logging import request_id_var
+from app.integrations.auth.types import AuthSession
 
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("app.access")
@@ -52,6 +55,60 @@ def apply_security_headers(headers: MutableHeaders, *, is_production: bool) -> N
 
 class _RequestBodyTooLargeError(Exception):
     pass
+
+
+class CsrfAndCookieMiddleware:
+    """Pure ASGI CSRF and cookie middleware so streaming SSE responses are never buffered."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive=receive)
+        active_settings = get_active_settings(request)
+        csrf_error_response = await validate_csrf_request(request, active_settings)
+        if csrf_error_response is not None:
+            await csrf_error_response(scope, receive, send)
+            return
+
+        cached_body: bytes | None = getattr(request, "_body", None)
+        downstream_receive = receive
+        if cached_body is not None:
+            body_sent = False
+
+            async def _replay_receive() -> Message:
+                nonlocal body_sent
+                if not body_sent:
+                    body_sent = True
+                    return {"type": "http.request", "body": cached_body, "more_body": False}
+                return await receive()
+
+            downstream_receive = _replay_receive
+
+        async def _send_with_cookies(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                state_dict = scope.get("state") or {}
+                refreshed_session: AuthSession | None = state_dict.get("refreshed_session")
+                existing_csrf = request.cookies.get(CSRF_COOKIE_NAME)
+                needs_csrf = not verify_csrf_token(existing_csrf, active_settings.SECRET_KEY)
+
+                if refreshed_session is not None or needs_csrf:
+                    cookie_carrier = Response()
+                    if refreshed_session is not None:
+                        set_auth_cookies(cookie_carrier, refreshed_session, active_settings)
+                    if needs_csrf:
+                        new_csrf = generate_csrf_token(active_settings.SECRET_KEY)
+                        set_csrf_cookie(cookie_carrier, new_csrf, active_settings)
+                    headers = MutableHeaders(scope=message)
+                    for set_cookie_val in cookie_carrier.headers.getlist("set-cookie"):
+                        headers.append("set-cookie", set_cookie_val)
+            await send(message)
+
+        await self.app(scope, downstream_receive, _send_with_cookies)
 
 
 class BodySizeLimitMiddleware:
@@ -157,6 +214,11 @@ class SecurityHeadersAndLoggingMiddleware:
                 headers = MutableHeaders(scope=message)
                 headers[REQUEST_ID_HEADER] = request_id
                 apply_security_headers(headers, is_production=is_production)
+                if (
+                    path.startswith(("/static/css/", "/static/js/"))
+                    and "cache-control" not in headers
+                ):
+                    headers["Cache-Control"] = "no-cache"
             await send(message)
 
         try:

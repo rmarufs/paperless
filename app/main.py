@@ -1,5 +1,5 @@
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,22 +15,19 @@ from app.api.chats import router as chats_router
 from app.api.collections import router as collections_router
 from app.api.files import router as files_router
 from app.api.health import router as health_router
-from app.core.auth import get_active_settings
 from app.core.config import Settings, get_settings
-from app.core.cookies import CSRF_COOKIE_NAME, set_auth_cookies, set_csrf_cookie
-from app.core.csrf import generate_csrf_token, validate_csrf_request, verify_csrf_token
 from app.core.i18n import make_translator, resolve_lang, resolve_theme, t
 from app.core.logging import configure_logging
 from app.core.rate_limit import InMemoryRateLimiter, RateLimitExceededError
 from app.core.security import (
     BodySizeLimitMiddleware,
+    CsrfAndCookieMiddleware,
     SecurityHeadersAndLoggingMiddleware,
     build_fallback_500_html,
     is_json_error_path,
 )
 from app.db.session import async_session_maker, engine
 from app.integrations.auth import AuthError, AuthErrorCode, AuthProvider, create_auth_provider
-from app.integrations.auth.types import AuthSession
 from app.integrations.llm import LLMProvider, create_llm_provider
 from app.services.chat import ChatConcurrencyGuard, ChatServiceError
 from app.services.collections import CollectionServiceError
@@ -303,33 +300,7 @@ def create_app(
             headers=exc.headers,
         )
 
-    @application.middleware("http")
-    async def security_and_cookie_middleware(
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        active_settings = get_active_settings(request)
-        csrf_error_response = await validate_csrf_request(request, active_settings)
-        if csrf_error_response is not None:
-            return csrf_error_response
-
-        response = await call_next(request)
-
-        refreshed_session: AuthSession | None = getattr(
-            request.state,
-            "refreshed_session",
-            None,
-        )
-        if refreshed_session is not None:
-            set_auth_cookies(response, refreshed_session, active_settings)
-
-        existing_csrf = request.cookies.get(CSRF_COOKIE_NAME)
-        if not verify_csrf_token(existing_csrf, active_settings.SECRET_KEY):
-            new_csrf = generate_csrf_token(active_settings.SECRET_KEY)
-            set_csrf_cookie(response, new_csrf, active_settings)
-
-        return response
-
+    application.add_middleware(CsrfAndCookieMiddleware)
     application.add_middleware(BodySizeLimitMiddleware)
     application.add_middleware(
         SecurityHeadersAndLoggingMiddleware,

@@ -21,6 +21,71 @@
   --f-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --f-doc: "PT Serif", Georgia, "Times New Roman", serif;
 
+  /* Unified site-wide typography scale */
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-md: 15px;
+  --text-base: 16px;
+  --text-lg: 17px;
+  --text-section: 18px;
+  --text-title-sm: 22px;
+  --text-title: 24px;
+  --lh-tight: 1.3;
+  --lh-base: 1.55;
+
+  /* Layout width tokens */
+  --home-col-max: 1120px;
+  --chat-col-max: 820px;
+
+  /* Chat sizing & typography tokens */
+  /* Mobile & default fullscreen chat */
+  --chat-text-size: var(--text-base);
+  --chat-text-lh: var(--lh-base);
+  --chat-q-size: var(--text-base);
+  --chat-q-lh: 1.45;
+  --chat-input-size: var(--text-base);
+  --chat-input-lh: 1.45;
+  --chat-src-title-size: var(--text-sm);
+  --chat-src-loc-size: var(--text-xs);
+  --chat-meta-size: var(--text-xs);
+  --chat-quota-size: var(--text-xs);
+  --chat-ref-size: 19px;
+  --chat-ref-font: 11.5px;
+  --chat-src-badge-size: 23px;
+  --chat-src-badge-font: 11.5px;
+
+  /* Desktop side panel (420px) */
+  --chat-panel-text-size: var(--text-md);
+  --chat-panel-text-lh: 1.52;
+  --chat-panel-q-size: var(--text-md);
+  --chat-panel-q-lh: 1.42;
+  --chat-panel-input-size: var(--text-md);
+  --chat-panel-input-lh: 1.45;
+  --chat-panel-src-title-size: var(--text-sm);
+  --chat-panel-src-loc-size: var(--text-xs);
+  --chat-panel-meta-size: var(--text-xs);
+  --chat-panel-quota-size: var(--text-xs);
+  --chat-panel-ref-size: 18px;
+  --chat-panel-ref-font: 11px;
+  --chat-panel-src-badge-size: 22px;
+  --chat-panel-src-badge-font: 11px;
+
+  /* Desktop fullscreen chat (>= 1024px) */
+  --chat-full-text-size: var(--text-lg);
+  --chat-full-text-lh: 1.6;
+  --chat-full-q-size: var(--text-lg);
+  --chat-full-q-lh: 1.55;
+  --chat-full-input-size: var(--text-lg);
+  --chat-full-input-lh: 1.5;
+  --chat-full-src-title-size: var(--text-base);
+  --chat-full-src-loc-size: var(--text-sm);
+  --chat-full-meta-size: var(--text-sm);
+  --chat-full-quota-size: var(--text-sm);
+  --chat-full-ref-size: 22px;
+  --chat-full-ref-font: 13px;
+  --chat-full-src-badge-size: 26px;
+  --chat-full-src-badge-font: 13px;
+
   color-scheme: light;
 }
 

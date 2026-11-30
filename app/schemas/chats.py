@@ -22,6 +22,7 @@ class ChatListItemResponse(BaseModel):
     updated_at: datetime
     sources_count: int = 0
     formats: list[str] = Field(default_factory=list)
+    preview: str = ""
 
 
 class ChatListResponse(BaseModel):

@@ -85,18 +85,32 @@ _A11Y_AUDIT_JS = """() => {
 _ACTIVE_FOCUS_VISIBLE_JS = """() => {
     const el = document.activeElement;
     if (!el || el === document.body || el === document.documentElement) {
-        return { tag: "BODY", id: "", visible: false };
+        return { tag: "BODY", id: "", visible: false, innerOutlineOnWrapped: false };
     }
     const style = window.getComputedStyle(el);
     const hasOutline =
         style.outlineStyle !== "none" && parseFloat(style.outlineWidth || "0") > 0;
     const hasShadow = style.boxShadow && style.boxShadow !== "none";
-    const matchesFocusVisible = el.matches(":focus-visible");
+    const wrapper = el.closest(".chat-input-box, .search, .ask-box, .chip-inline-form");
+    if (wrapper) {
+        const wStyle = window.getComputedStyle(wrapper);
+        const wrapperHasRing =
+            Boolean(wStyle.boxShadow && wStyle.boxShadow !== "none") ||
+            (wStyle.outlineStyle !== "none" && parseFloat(wStyle.outlineWidth || "0") > 0);
+        return {
+            tag: el.tagName,
+            id: el.id || el.className || "",
+            visible: wrapperHasRing,
+            innerOutlineOnWrapped: hasOutline,
+            wrapperRadius: wStyle.borderRadius,
+        };
+    }
     return {
         tag: el.tagName,
         id: el.id || el.className || "",
         visible: Boolean(hasOutline || hasShadow),
-        matchesFocusVisible,
+        innerOutlineOnWrapped: false,
+        wrapperRadius: style.borderRadius,
     };
 }"""
 
@@ -264,31 +278,48 @@ def test_accessibility_audit_dialogs_and_keyboard_navigation(
         assert page.evaluate("() => document.activeElement?.id") == "viewer-toc-open"
 
         # 4. Keyboard Tab traversal with visible focus on Home, Files, and Chat
-        page.set_viewport_size({"width": 1440, "height": 900})
-        for path, expected_targets in (
-            ("/", {"lang-toggle", "theme-toggle", "logout-btn", "home-chat-fab"}),
-            ("/files", {"files-search", "files-upload-btn"}),
-            ("/chat", {"chat-back"}),
-        ):
-            page.goto(f"{live_server_url}{path}", wait_until="networkidle")
-            visited_ids: set[str] = set()
-            visited_tags: set[str] = set()
-            for _ in range(35):
-                page.keyboard.press("Tab")
-                info: dict[str, Any] = page.evaluate(_ACTIVE_FOCUS_VISIBLE_JS)
-                if info["tag"] == "BODY":
-                    continue
-                assert info["visible"], (
-                    f"{path}: focused element {info['tag']}#{info['id']} has no visible focus ring"
+        #    Check light & dark themes on 1440 and 390 px, with no inner outline on wrapped fields
+        for theme in ("light", "dark"):
+            page.context.add_cookies([{"name": "theme", "value": theme, "url": live_server_url}])
+            for width, height in ((1440, 900), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                checks = (
+                    (
+                        "/",
+                        {"lang-toggle", "theme-toggle", "logout-btn", "home-chat-fab"},
+                    ),
+                    ("/files", {"files-search", "files-upload-btn"}),
+                    ("/chat", {"chat-back"}),
                 )
-                visited_ids.add(info["id"])
-                visited_tags.add(info["tag"])
+                for path, expected_targets in checks:
+                    page.goto(f"{live_server_url}{path}", wait_until="networkidle")
+                    visited_ids: set[str] = set()
+                    visited_tags: set[str] = set()
+                    for _ in range(35):
+                        page.keyboard.press("Tab")
+                        info: dict[str, Any] = page.evaluate(_ACTIVE_FOCUS_VISIBLE_JS)
+                        if info["tag"] == "BODY":
+                            continue
+                        assert info["visible"], (
+                            f"{path} ({theme} {width}px): focused {info['tag']}#{info['id']} "
+                            "has no visible focus ring"
+                        )
+                        assert not info["innerOutlineOnWrapped"], (
+                            f"{path} ({theme} {width}px): wrapped field {info['tag']}#{info['id']} "
+                            "must not draw inner outline"
+                        )
+                        visited_ids.add(info["id"])
+                        visited_tags.add(info["tag"])
 
-            for target_id in expected_targets:
-                assert target_id in visited_ids, (
-                    f"{path}: Tab traversal did not reach #{target_id}; visited={visited_ids}"
-                )
-            if path == "/chat":
-                assert "TEXTAREA" in visited_tags
+                    if width >= 900:
+                        for target_id in expected_targets:
+                            assert target_id in visited_ids, (
+                                f"{path} ({theme}): Tab did not reach #{target_id}; "
+                                f"visited={visited_ids}"
+                            )
+                    if path == "/chat":
+                        assert "TEXTAREA" in visited_tags
+
+        page.context.add_cookies([{"name": "theme", "value": "system", "url": live_server_url}])
 
     run_in_playwright(_scenario)

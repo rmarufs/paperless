@@ -637,3 +637,104 @@ async def test_chat_new_message_updates_updated_at_and_validation_and_delete_csr
 
             # DELETE without CSRF returns 403
             assert (await client.delete(f"/api/chats/{c1}")).status_code == 403
+
+
+async def test_sse_delta_events_stream_before_answer_completes(
+    test_app: FastAPI,
+) -> None:
+    """Verify server yields each delta immediately across ASGI middleware without buffering."""
+    from collections.abc import AsyncIterator, Sequence
+
+    from app.core.cookies import ACCESS_COOKIE_NAME
+    from app.integrations.llm import LLMDone, LLMEvent, LLMProvider, LLMTextDelta
+
+    gate = asyncio.Event()
+
+    class _GatedStreamingLLM(LLMProvider):
+        async def stream_chat(
+            self,
+            messages: Sequence[dict[str, Any]],
+            tools: Sequence[dict[str, Any]] | None = None,
+        ) -> AsyncIterator[LLMEvent]:
+            _ = (messages, tools)
+            yield LLMTextDelta(text="Первая часть ответа ")
+            await gate.wait()
+            yield LLMTextDelta(text="и вторая часть.")
+            yield LLMDone(model="fake/gated")
+
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    test_app.state.llm_provider = _GatedStreamingLLM()
+
+    async with test_app.router.lifespan_context(test_app):
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            _, csrf_headers = await _login_user(client, fake_auth, "stream-gate@example.com")
+            access_cookie = client.cookies.get(ACCESS_COOKIE_NAME)
+            csrf_cookie = client.cookies.get(CSRF_COOKIE_NAME)
+            assert access_cookie and csrf_cookie
+
+        body_bytes = json.dumps({"chat_id": None, "text": "Проверка потока"}).encode("utf-8")
+        cookie_header = f"{ACCESS_COOKIE_NAME}={access_cookie}; {CSRF_COOKIE_NAME}={csrf_cookie}"
+        scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/chats/messages",
+            "raw_path": b"/api/chats/messages",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"test"),
+                (b"content-type", b"application/json"),
+                (b"accept", b"text/event-stream"),
+                (b"x-csrf-token", csrf_headers[CSRF_HEADER_NAME].encode("ascii")),
+                (b"cookie", cookie_header.encode("ascii")),
+                (b"content-length", str(len(body_bytes)).encode("ascii")),
+            ],
+            "client": ("127.0.0.1", 12345),
+            "server": ("test", 80),
+        }
+
+        request_sent = False
+
+        async def _receive() -> dict[str, Any]:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": body_bytes, "more_body": False}
+            await asyncio.sleep(60)
+            return {"type": "http.disconnect"}
+
+        response_headers: dict[str, str] = {}
+        received_first_delta_before_gate = False
+        saw_second_delta = False
+        saw_done = False
+
+        async def _send(message: dict[str, Any]) -> None:
+            nonlocal received_first_delta_before_gate, saw_second_delta, saw_done
+            if message["type"] == "http.response.start":
+                assert message["status"] == 200
+                for k, v in message["headers"]:
+                    response_headers[k.decode("latin-1").lower()] = v.decode("latin-1")
+            elif message["type"] == "http.response.body":
+                text_chunk = message.get("body", b"").decode("utf-8", errors="ignore")
+                if "event: delta" in text_chunk and "Первая часть ответа " in text_chunk:
+                    assert not gate.is_set()
+                    received_first_delta_before_gate = True
+                    gate.set()
+                if "event: delta" in text_chunk and "и вторая часть." in text_chunk:
+                    saw_second_delta = True
+                if "event: done" in text_chunk:
+                    saw_done = True
+
+        async with asyncio.timeout(5.0):
+            await test_app(scope, _receive, _send)
+
+        assert "text/event-stream" in response_headers["content-type"]
+        assert "no-cache" in response_headers["cache-control"]
+        assert response_headers["x-accel-buffering"] == "no"
+        assert "content-encoding" not in response_headers
+        assert received_first_delta_before_gate is True
+        assert saw_second_delta is True
+        assert saw_done is True

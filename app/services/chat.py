@@ -51,6 +51,61 @@ _MULTI_CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)+)\]")
 _SINGLE_CITATION_RE = re.compile(r"\[(\d+)\]")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([.,;:!?])")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_MD_CODE_FENCE_RE = re.compile(r"```[^\n]*")
+_MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$")
+_MD_LINE_PREFIX_RE = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)")
+_MD_INLINE_HEADING_RE = re.compile(r"(?:^|(?<=\s))#{1,6}\s+")
+_MD_UNDERSCORE_EMPH_RE = re.compile(r"(?<!\w)(?:__([^_]+)__|_([^_]+)_)(?!\w)")
+_MD_INLINE_MARK_RE = re.compile(r"(\*\*|~~|`|\*)")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+MAX_CHAT_PREVIEW_LENGTH = 160
+
+
+def make_chat_preview(raw_content: str, *, max_chars: int = MAX_CHAT_PREVIEW_LENGTH) -> str:
+    """Build a clean plain-text preview (no [n] citations or Markdown), truncated to max_chars."""
+    if not raw_content or not raw_content.strip():
+        return ""
+
+    text = _HTML_COMMENT_RE.sub(" ", raw_content)
+    text = _MD_CODE_FENCE_RE.sub(" ", text)
+    text = _MD_IMAGE_RE.sub(r"\1", text)
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _MULTI_CITATION_RE.sub("", text)
+    text = _SINGLE_CITATION_RE.sub("", text)
+
+    cleaned_lines: list[str] = []
+    for raw_line in text.splitlines():
+        if _MD_TABLE_SEP_RE.match(raw_line):
+            continue
+        line = _MD_LINE_PREFIX_RE.sub("", raw_line)
+        line = _MD_INLINE_HEADING_RE.sub("", line)
+        line = line.replace("|", " ")
+        line = _MD_UNDERSCORE_EMPH_RE.sub(lambda m: m.group(1) or m.group(2) or "", line)
+        line = _MD_INLINE_MARK_RE.sub("", line)
+        line = line.strip()
+        if line:
+            cleaned_lines.append(line)
+
+    plain = _WHITESPACE_RE.sub(" ", " ".join(cleaned_lines)).strip()
+    plain = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", plain)
+    plain = _WHITESPACE_RE.sub(" ", plain).strip()
+    if not plain or len(plain) <= max_chars:
+        return plain
+
+    limit = max(1, max_chars - 1)
+    cut = plain[:limit]
+    last_space = cut.rfind(" ")
+    if last_space >= limit // 2:
+        cut = cut[:last_space]
+    cut = cut.rstrip(" ,;:-—")
+    if not cut:
+        cut = plain[:limit].rstrip()
+    return f"{cut}…"
+
 
 SEARCH_DOCUMENTS_TOOL: dict[str, Any] = {
     "type": "function",
@@ -460,11 +515,17 @@ class ChatService:
     ) -> tuple[list[Chat], dict[UUID, ChatCitationSummary], int]:
         await set_rls_user(session, user_id)
         chats = await _chat_repo.list_by_user(session, user_id, collection_id=collection_id)
-        summaries = await _chat_repo.list_citation_summaries(
-            session,
-            user_id,
-            [c.id for c in chats],
-        )
+        chat_ids = [c.id for c in chats]
+        raw_summaries = await _chat_repo.list_citation_summaries(session, user_id, chat_ids)
+        last_contents = await _chat_repo.list_last_assistant_contents(session, user_id, chat_ids)
+        summaries = {
+            cid: ChatCitationSummary(
+                sources_count=raw_summaries[cid].sources_count if cid in raw_summaries else 0,
+                formats=raw_summaries[cid].formats if cid in raw_summaries else [],
+                preview=make_chat_preview(last_contents.get(cid, "")),
+            )
+            for cid in chat_ids
+        }
         total_all = (
             len(chats)
             if collection_id is None

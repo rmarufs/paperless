@@ -444,3 +444,103 @@ async def test_patch_chat_rename_validation_csrf_isolation_and_preserves_updated
             json={"title": "Чужое переименование"},
         )
         assert resp_foreign.status_code == 404
+
+
+async def test_chats_list_preview_strips_citations_markdown_truncates_and_empty(
+    test_app: FastAPI,
+) -> None:
+    session_factory: async_sessionmaker[AsyncSession] = test_app.state.session_factory
+    user_id, _ = await _seed_user_and_default_collection(
+        session_factory, email="preview-home@example.com"
+    )
+
+    now = datetime.now(UTC)
+    async with session_factory() as session, session.begin():
+        await set_rls_user(session, user_id)
+        chat_md = Chat(user_id=user_id, title="Markdown и ссылки")
+        chat_long = Chat(user_id=user_id, title="Длинный ответ")
+        chat_empty = Chat(user_id=user_id, title="Без ответа ассистента")
+        session.add_all([chat_md, chat_long, chat_empty])
+        await session.flush()
+
+        session.add_all(
+            [
+                # Earlier assistant message should NOT be used for preview.
+                Message(
+                    chat_id=chat_md.id,
+                    user_id=user_id,
+                    role="assistant",
+                    content="Старый первый ответ",
+                    created_at=now - timedelta(minutes=10),
+                ),
+                Message(
+                    chat_id=chat_md.id,
+                    user_id=user_id,
+                    role="user",
+                    content="Уточни условия",
+                    created_at=now - timedelta(minutes=5),
+                ),
+                Message(
+                    chat_id=chat_md.id,
+                    user_id=user_id,
+                    role="assistant",
+                    content=(
+                        "## Итоги договора [1]\n\n"
+                        "- **Срок оплаты**: 10 рабочих дней [1, 2].\n"
+                        "- См. [приложение](https://example.com) и `код_123`."
+                    ),
+                    created_at=now - timedelta(minutes=1),
+                ),
+                Message(
+                    chat_id=chat_long.id,
+                    user_id=user_id,
+                    role="assistant",
+                    content=(
+                        "Согласно пункту 4.2 договора поставки [1], покупатель обязан "
+                        "оплатить поставленный товар в течение десяти банковских дней "
+                        "с момента подписания акта приёма-передачи без задержек и дополнительных "
+                        "уведомлений со стороны поставщика [2]."
+                    ),
+                    created_at=now,
+                ),
+                Message(
+                    chat_id=chat_empty.id,
+                    user_id=user_id,
+                    role="user",
+                    content="Только вопрос пользователя",
+                    created_at=now,
+                ),
+            ]
+        )
+        chat_md_id, chat_long_id, chat_empty_id = chat_md.id, chat_long.id, chat_empty.id
+
+    transport = ASGITransport(app=test_app)
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        cookies=_auth_cookies(test_app, user_id),
+    ) as client:
+        resp = await client.get("/api/chats")
+        assert resp.status_code == 200
+        by_id = {item["id"]: item for item in resp.json()["items"]}
+
+        md_preview = by_id[str(chat_md_id)]["preview"]
+        assert "Старый первый ответ" not in md_preview
+        assert "Итоги договора" in md_preview
+        assert "Срок оплаты: 10 рабочих дней." in md_preview
+        assert "приложение" in md_preview
+        assert "код_123" in md_preview
+        assert "[1]" not in md_preview
+        assert "[1, 2]" not in md_preview
+        assert "**" not in md_preview
+        assert "##" not in md_preview
+        assert "https://example.com" not in md_preview
+        assert "`" not in md_preview
+
+        long_preview = by_id[str(chat_long_id)]["preview"]
+        assert len(long_preview) <= 160
+        assert long_preview.endswith("…")
+        assert "[1]" not in long_preview
+        assert "[2]" not in long_preview
+
+        assert by_id[str(chat_empty_id)]["preview"] == ""

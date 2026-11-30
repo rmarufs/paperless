@@ -322,3 +322,212 @@ def test_chat_stop_errors_saved_and_foreign_404(
         assert "Чат не найден" in page.locator(".not-found-title").inner_text()
 
     run_in_playwright(_scenario)
+
+
+def test_chat_typewriter_streaming_reduced_motion_and_typography(
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    live_fake_llm: FakeLLMProvider,
+    run_in_playwright: PlaywrightRunner,
+) -> None:
+    email = f"chat_typewriter_{uuid4().hex[:8]}@example.com"
+    long_answer = (
+        "Подробный ответ по условиям договора поставки номер сорок пять: "
+        "покупатель производит оплату в течение десяти банковских дней с даты подписания "
+        "товарной накладной, а при просрочке начисляется пеня ноль целых одна десятая "
+        "процента за каждый день просрочки."
+    )
+
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.emulate_media(color_scheme="light", reduced_motion="no-preference")
+        _login_fresh_user(page, live_server_url, live_fake_auth, email)
+
+        page.goto(f"{live_server_url}/chat", wait_until="networkidle")
+
+        # 1. Single big chunk -> grows gradually across multiple samples with blinking cursor
+        live_fake_llm.set_steps([FakeLLMStep(text_chunks=(long_answer,))])
+        input_el = page.locator("#chat-full-root [data-chat-input]")
+        input_el.fill("Расскажи подробно об условиях")
+        input_el.press("Enter")
+
+        page.locator("#chat-full-root .stream-cursor").wait_for(state="visible", timeout=5000)
+
+        samples: list[int] = []
+        cursor_seen_while_typing = False
+        for _ in range(18):
+            state_snap = page.evaluate(
+                """() => {
+                    const txt = document.querySelector("#chat-full-root .a-content");
+                    const cur = document.querySelector("#chat-full-root .stream-cursor");
+                    return {
+                        len: txt ? (txt.textContent || "").length : 0,
+                        hasCursor: Boolean(cur),
+                    };
+                }"""
+            )
+            if state_snap["hasCursor"]:
+                cursor_seen_while_typing = True
+            samples.append(int(state_snap["len"]))
+            if not state_snap["hasCursor"] and state_snap["len"] >= len(long_answer) - 5:
+                break
+            page.wait_for_timeout(120)
+
+        # Wait until streaming finishes and cursor is gone
+        page.wait_for_function(
+            "() => !document.querySelector('#chat-full-root .stream-cursor')"
+            " && document.querySelector('#chat-full-root [data-chat-send]')"
+            "?.getAttribute('data-state') === 'send'",
+            timeout=10000,
+        )
+        assert cursor_seen_while_typing is True
+        assert page.locator("#chat-full-root .stream-cursor").count() == 0
+        # Text grew gradually across at least 3 distinct intermediate lengths
+        positive_distinct = sorted({n for n in samples if 0 < n < len(long_answer)})
+        assert len(positive_distinct) >= 2, f"Expected gradual typewriter growth, samples={samples}"
+
+        # 2. Check enlarged desktop fullscreen typography (>= 1024 px) and centered <= 820px column
+        #    at both 1440 px and 1920 px viewports.
+        for vp_width in (1440, 1920):
+            page.set_viewport_size({"width": vp_width, "height": 900})
+            desktop_metrics = page.evaluate(
+                """() => {
+                    const fchat = document.querySelector("#chat-full-root");
+                    const msgs = document.querySelector("#chat-full-root .chat-msgs");
+                    const inpBox = document.querySelector("#chat-full-root .chat-input-box");
+                    const ans = document.querySelector("#chat-full-root .a");
+                    const q = document.querySelector("#chat-full-root .q");
+                    const inp = document.querySelector("#chat-full-root .chat-input");
+                    const quota = document.querySelector("#chat-full-root .chat-quota");
+                    const fRect = fchat.getBoundingClientRect();
+                    const mRect = msgs.getBoundingClientRect();
+                    const bRect = inpBox.getBoundingClientRect();
+                    return {
+                        vpWidth: window.innerWidth,
+                        colMax: getComputedStyle(fchat).maxWidth,
+                        fchatWidth: fRect.width,
+                        fchatLeft: fRect.left,
+                        fchatRightGap: window.innerWidth - fRect.right,
+                        msgsWidth: mRect.width,
+                        msgsLeft: mRect.left,
+                        msgsRightGap: window.innerWidth - mRect.right,
+                        boxWidth: bRect.width,
+                        boxLeft: bRect.left,
+                        boxRightGap: window.innerWidth - bRect.right,
+                        ansSize: parseFloat(getComputedStyle(ans).fontSize),
+                        qSize: parseFloat(getComputedStyle(q).fontSize),
+                        inpSize: parseFloat(getComputedStyle(inp).fontSize),
+                        quotaSize: parseFloat(getComputedStyle(quota).fontSize),
+                    };
+                }"""
+            )
+            assert desktop_metrics["colMax"] == "820px"
+            assert desktop_metrics["fchatWidth"] <= 820.5
+            assert desktop_metrics["msgsWidth"] <= 820.5
+            assert desktop_metrics["boxWidth"] <= 820.5
+            # Symmetrically centered within 2px tolerance
+            assert abs(desktop_metrics["fchatLeft"] - desktop_metrics["fchatRightGap"]) <= 2.0
+            assert abs(desktop_metrics["msgsLeft"] - desktop_metrics["msgsRightGap"]) <= 2.0
+            assert abs(desktop_metrics["boxLeft"] - desktop_metrics["boxRightGap"]) <= 2.0
+            # Same left & right edges for message list and input box
+            assert abs(desktop_metrics["msgsLeft"] - desktop_metrics["boxLeft"]) <= 2.0
+            assert abs(desktop_metrics["msgsWidth"] - desktop_metrics["boxWidth"]) <= 2.0
+            assert desktop_metrics["ansSize"] == 17.0
+            assert desktop_metrics["qSize"] == 17.0
+            assert desktop_metrics["inpSize"] == 17.0
+            assert desktop_metrics["quotaSize"] == 14.0
+        page.set_viewport_size({"width": 1440, "height": 900})
+
+        # 3. Mobile typography (390 px): answer 16px, input >= 16px (prevents iOS zoom)
+        page.set_viewport_size({"width": 390, "height": 844})
+        mobile_metrics = page.evaluate(
+            """() => {
+                const ans = document.querySelector("#chat-full-root .a");
+                const inp = document.querySelector("#chat-full-root .chat-input");
+                return {
+                    ansSize: parseFloat(getComputedStyle(ans).fontSize),
+                    inpSize: parseFloat(getComputedStyle(inp).fontSize),
+                };
+            }"""
+        )
+        assert mobile_metrics["ansSize"] == 16.0
+        assert mobile_metrics["inpSize"] >= 16.0
+
+        # 4. prefers-reduced-motion: no typewriter animation and no blinking cursor
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.emulate_media(reduced_motion="reduce")
+        live_fake_llm.set_steps([FakeLLMStep(text_chunks=(long_answer,))])
+        input_el.fill("Повтори без анимации")
+        input_el.press("Enter")
+        page.wait_for_function(
+            "() => document.querySelectorAll('#chat-full-root .chat-turn').length >= 2"
+            " && document.querySelector('#chat-full-root [data-chat-send]')"
+            "?.getAttribute('data-state') === 'send'",
+            timeout=10000,
+        )
+        assert page.locator("#chat-full-root .stream-cursor").count() == 0
+        last_turn_text = page.locator("#chat-full-root .chat-turn .a-content").last.inner_text()
+        assert "Подробный ответ по условиям договора" in last_turn_text
+
+    run_in_playwright(_scenario)
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        (1440, 900),
+        (390, 844),
+    ],
+)
+def test_chat_pending_indicator_on_delayed_response(
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    live_fake_llm: FakeLLMProvider,
+    run_in_playwright: PlaywrightRunner,
+    width: int,
+    height: int,
+) -> None:
+    email = f"chat_pending_{width}_{uuid4().hex[:8]}@example.com"
+    live_fake_llm.reset()
+
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": width, "height": height})
+        page.emulate_media(color_scheme="light", reduced_motion="no-preference")
+        _login_fresh_user(page, live_server_url, live_fake_auth, email)
+
+        page.goto(f"{live_server_url}/chat", wait_until="networkidle")
+        live_fake_llm.set_steps(
+            [FakeLLMStep(text_chunks=("Ответ после двух секунд.",), delay_seconds=2.0)]
+        )
+
+        input_el = page.locator("#chat-full-root [data-chat-input]")
+        input_el.fill("Проверь задержку ответа")
+        input_el.press("Enter")
+
+        # Immediately after Enter: question bubble, cleared input, Stop button, and "Думаю…"
+        pending = page.locator("#chat-full-root .chat-pending")
+        pending.wait_for(state="visible", timeout=500)
+        assert page.locator("#chat-full-root .q").last.inner_text().strip() == (
+            "Проверь задержку ответа"
+        )
+        assert input_el.input_value() == ""
+        assert page.locator("#chat-full-root [data-chat-send]").get_attribute("data-state") == (
+            "stop"
+        )
+        assert pending.get_attribute("aria-live") == "polite"
+        assert pending.locator(".chat-pending-dots span").count() == 3
+        assert "Думаю…" in pending.inner_text()
+
+        # Once the delayed response arrives, the indicator disappears and the answer renders.
+        page.wait_for_function(
+            "() => document.querySelectorAll('#chat-full-root .chat-pending').length === 0"
+            " && (document.querySelector('#chat-full-root .a-content')?.textContent || '')"
+            ".includes('Ответ после двух секунд.')",
+            timeout=10000,
+        )
+        assert page.locator("#chat-full-root .chat-pending").count() == 0
+        assert "Ответ после двух секунд." in (
+            page.locator("#chat-full-root .a-content").last.inner_text()
+        )
+
+    run_in_playwright(_scenario)

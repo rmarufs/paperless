@@ -90,6 +90,7 @@
     pendingRenameChat: null,
     pendingDeleteChat: null,
     uploadedFromHome: false,
+    uploadedFileIds: [],
   };
 
   function tr(key, vars) {
@@ -523,6 +524,7 @@
       link.href = "/files/" + encodeURIComponent(item.id) + "?from=home";
       link.className = "rf-item";
       link.setAttribute("data-file-id", item.id);
+      link.title = item.title;
 
       var fmt = document.createElement("span");
       fmt.className = "fmt";
@@ -534,6 +536,7 @@
       var fn = document.createElement("span");
       fn.className = "fn";
       fn.textContent = item.title;
+      fn.title = item.title;
 
       var sub = document.createElement("span");
       sub.className = "sub";
@@ -562,6 +565,40 @@
       link.appendChild(tag);
 
       recentListEl.appendChild(link);
+    }
+
+    if (state.recentFiles.length === 1) {
+      var uploadCard = document.createElement("button");
+      uploadCard.type = "button";
+      uploadCard.className = "rf-upload-card";
+      uploadCard.id = "home-recent-upload-card";
+
+      var plus = document.createElement("span");
+      plus.className = "plus";
+      plus.setAttribute("aria-hidden", "true");
+      plus.textContent = "+";
+
+      var uploadTx = document.createElement("span");
+      uploadTx.className = "rf-upload-tx";
+
+      var titleEl = document.createElement("b");
+      titleEl.textContent = tr("home.recent.upload_title");
+
+      var formatsEl = document.createElement("small");
+      formatsEl.textContent = tr("home.recent.upload_formats");
+
+      uploadTx.appendChild(titleEl);
+      uploadTx.appendChild(formatsEl);
+      uploadCard.appendChild(plus);
+      uploadCard.appendChild(uploadTx);
+
+      uploadCard.addEventListener("click", function () {
+        if (uploadInput) {
+          uploadInput.click();
+        }
+      });
+
+      recentListEl.appendChild(uploadCard);
     }
   }
 
@@ -624,6 +661,17 @@
       var title = document.createElement("span");
       title.className = "ch-title";
       title.textContent = chat.title;
+      title.title = chat.title;
+
+      link.appendChild(title);
+
+      var previewText = typeof chat.preview === "string" ? chat.preview.trim() : "";
+      if (previewText) {
+        var previewEl = document.createElement("span");
+        previewEl.className = "ch-preview";
+        previewEl.textContent = previewText;
+        link.appendChild(previewEl);
+      }
 
       var subMobile = document.createElement("span");
       subMobile.className = "ch-sub-mobile";
@@ -635,7 +683,6 @@
         subMobile.textContent = formatChatDate(chat.updated_at, false);
       }
 
-      link.appendChild(title);
       link.appendChild(subMobile);
 
       var menuBtn = document.createElement("button");
@@ -766,6 +813,30 @@
     }
 
     // Normal state: user has ready files
+    if (processingFiles.length > 0) {
+      schedulePolling();
+    } else if (state.uploadedFromHome) {
+      state.uploadedFromHome = false;
+      var trackedIds = state.uploadedFileIds || [];
+      state.uploadedFileIds = [];
+      var failedUpload = state.allFiles.find(function (f) {
+        return (
+          f.status === "error" &&
+          (trackedIds.length === 0 || trackedIds.indexOf(f.id) !== -1)
+        );
+      });
+      if (failedUpload) {
+        var failedKey = failedUpload.error_message
+          ? "ingestion.error." + failedUpload.error_message
+          : "files.item_error.default";
+        showAlert(
+          Object.prototype.hasOwnProperty.call(i18n, failedKey)
+            ? tr(failedKey)
+            : tr("files.item_error.default")
+        );
+      }
+    }
+
     onboardingEl.hidden = true;
     processingEl.hidden = true;
     chipsEl.hidden = false;
@@ -894,8 +965,12 @@
     var maxBytes = Number(config.maxFileSizeBytes || 9 * 1024 * 1024);
     var csrf = getCookie("csrf_token");
 
+    var hasReadyAlready = state.allFiles.some(function (f) {
+      return f.status === "ready";
+    });
     var chain = Promise.resolve();
     var uploadedAny = false;
+    var uploadedIds = [];
 
     files.forEach(function (file) {
       chain = chain.then(function () {
@@ -910,14 +985,19 @@
         }
 
         // Immediately show processing state while first upload runs.
-        onboardingEl.hidden = true;
-        processingEl.hidden = false;
-        if (processingFileEl) {
-          processingFileEl.textContent = file.name;
+        if (!hasReadyAlready) {
+          onboardingEl.hidden = true;
+          processingEl.hidden = false;
+          if (processingFileEl) {
+            processingFileEl.textContent = file.name;
+          }
         }
 
         var formData = new FormData();
         formData.append("file", file, file.name);
+        if (state.selectedCollectionId) {
+          formData.append("collection_id", state.selectedCollectionId);
+        }
         return fetch("/api/files", {
           method: "POST",
           headers: {
@@ -937,6 +1017,16 @@
                 });
             }
             uploadedAny = true;
+            return resp
+              .json()
+              .catch(function () {
+                return null;
+              })
+              .then(function (created) {
+                if (created && created.id) {
+                  uploadedIds.push(created.id);
+                }
+              });
           })
           .catch(function () {
             showAlert(tr("files.error.network"));
@@ -950,6 +1040,7 @@
       }
       if (uploadedAny) {
         state.uploadedFromHome = true;
+        state.uploadedFileIds = uploadedIds;
         loadAllData();
       } else {
         renderView();

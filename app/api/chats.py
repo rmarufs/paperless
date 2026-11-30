@@ -85,6 +85,7 @@ async def list_chats(
                 updated_at=chat.updated_at,
                 sources_count=summary.sources_count if summary else 0,
                 formats=summary.formats if summary else [],
+                preview=summary.preview if summary else "",
             )
         )
     return ChatListResponse(
@@ -158,7 +159,7 @@ async def send_chat_message(
         stream,
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
         },
     )

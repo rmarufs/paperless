@@ -25,6 +25,7 @@ from app.core.security import BodySizeLimitMiddleware
 from app.integrations.auth.types import AuthSession, AuthUser
 from app.repositories.health import DbRolePrivileges
 from app.services.health import verify_production_startup
+from tests.fixtures.db import assert_test_database_url
 
 
 class _ManualClock:
@@ -234,3 +235,9 @@ async def test_verify_production_startup_checks_pg_roles(
             await verify_production_startup(prod_settings, _fake_session_factory)  # type: ignore[arg-type]
     else:
         await verify_production_startup(prod_settings, _fake_session_factory)  # type: ignore[arg-type]
+
+
+def test_assert_test_database_url_rejects_non_test_db() -> None:
+    assert_test_database_url("postgresql+asyncpg://paperless_app@localhost:5432/paperless_test")
+    with pytest.raises(RuntimeError, match="non-test database"):
+        assert_test_database_url("postgresql+asyncpg://paperless_app@localhost:5432/paperless")
