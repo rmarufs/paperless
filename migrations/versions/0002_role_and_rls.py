@@ -55,7 +55,7 @@ def upgrade() -> None:
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'paperless_app') THEN
                 CREATE ROLE paperless_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             ELSE
-                ALTER ROLE paperless_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                ALTER ROLE paperless_app LOGIN;
             END IF;
         END
         $$;

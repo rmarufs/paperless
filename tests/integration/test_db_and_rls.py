@@ -178,6 +178,39 @@ async def test_migrations_upgrade_downgrade_upgrade() -> None:
         await owner_engine.dispose()
 
 
+async def test_migrations_pass_when_app_role_already_exists() -> None:
+    await asyncio.to_thread(run_alembic_command, "upgrade", "head")
+    await asyncio.to_thread(run_alembic_command, "downgrade", "base")
+
+    owner_engine = create_async_engine(settings.TEST_MIGRATION_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with owner_engine.connect() as conn:
+            role_exists = (
+                await conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = 'paperless_app'"))
+            ).scalar()
+            assert role_exists == 1
+    finally:
+        await owner_engine.dispose()
+
+    # Re-applying all migrations when paperless_app already exists exercises the ELSE branch in 0002
+    await asyncio.to_thread(run_alembic_command, "upgrade", "head")
+
+    owner_engine = create_async_engine(settings.TEST_MIGRATION_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with owner_engine.connect() as conn:
+            role_row = (
+                await conn.execute(
+                    text(
+                        "SELECT rolcanlogin, rolsuper, rolbypassrls "
+                        "FROM pg_roles WHERE rolname = 'paperless_app'"
+                    )
+                )
+            ).first()
+            assert role_row == (True, False, False)
+    finally:
+        await owner_engine.dispose()
+
+
 async def test_paperless_app_role_has_no_superuser_no_bypassrls_and_no_ddl(
     app_session_maker: async_sessionmaker[AsyncSession],
 ) -> None:

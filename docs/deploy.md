@@ -29,8 +29,8 @@
    MIGRATION_DATABASE_URL="postgresql+asyncpg://postgres.<project_ref>:<DB_PASSWORD>@aws-0-eu-central-1.pooler.supabase.com:5432/postgres?ssl=require" \
      .venv/bin/alembic upgrade head
    ```
-   Миграции создадут схему `app`, таблицы, RLS, роль `paperless_app` и настроят её `search_path` (`app, public, extensions`) для `pg_trgm`.
-2. В панели Supabase откройте **SQL Editor** и задайте пароль роли `paperless_app`:
+   Миграции сами создадут схему `app`, таблицы, RLS, роль `paperless_app` и настроят её `search_path` (`app, public, extensions`) для `pg_trgm` (создавать роль вручную до деплоя не нужно).
+2. После первого прогона миграций откройте в панели Supabase **SQL Editor** и только задайте роли `paperless_app` пароль:
    ```sql
    ALTER ROLE paperless_app WITH PASSWORD '<ВСТАВЬТЕ_НАДЁЖНЫЙ_ПАРОЛЬ>';
    ```

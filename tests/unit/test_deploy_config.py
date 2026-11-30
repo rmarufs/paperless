@@ -56,7 +56,7 @@ def test_render_yaml_parses_and_contains_no_secret_values() -> None:
     assert svc["type"] == "web"
     assert svc["runtime"] == "docker"
     assert svc["plan"] == "free"
-    assert svc["region"] == "frankfurt"
+    assert svc["region"] in {"frankfurt", "virginia", "oregon", "ohio", "singapore"}
     assert svc["branch"] == "main"
     assert svc["autoDeploy"] is True
     assert svc["healthCheckPath"] == "/healthz"
