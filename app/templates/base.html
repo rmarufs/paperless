@@ -37,24 +37,38 @@
         class="rb"
         id="lang-toggle"
         data-action="toggle-lang"
+        data-toast-label="{{ t('lang.toast') }}"
         aria-label="{{ t('lang.toggle') }}"
         title="{{ t('lang.toggle') }}"
-      >{{ t("lang.code") }}</button>
+      ><span class="lang-code-label">{{ t("lang.code") }}</span></button>
       <button
         type="button"
         class="rb"
         id="theme-toggle"
         data-action="toggle-theme"
+        data-theme-icon="{{ theme }}"
         data-label-system="{{ t('theme.toggle_system') }}"
         data-label-light="{{ t('theme.toggle_light') }}"
         data-label-dark="{{ t('theme.toggle_dark') }}"
+        data-toast-system="{{ t('theme.toast_system') }}"
+        data-toast-light="{{ t('theme.toast_light') }}"
+        data-toast-dark="{{ t('theme.toast_dark') }}"
         aria-label="{{ t('theme.toggle_' ~ theme) }}"
         title="{{ t('theme.toggle_' ~ theme) }}"
       >
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <circle cx="8" cy="8" r="6"/>
-          <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/>
-        </svg>
+        <span class="theme-icon-stack" aria-hidden="true">
+          <svg class="theme-icon theme-icon-system" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="8" cy="8" r="6"/>
+            <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/>
+          </svg>
+          <svg class="theme-icon theme-icon-light" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3"/>
+            <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35l-1.05 1.05"/>
+          </svg>
+          <svg class="theme-icon theme-icon-dark" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.5 5.5 0 1 0 6.4 6.4Z"/>
+          </svg>
+        </span>
       </button>
       {% if is_authenticated %}
       <button
@@ -72,6 +86,13 @@
         </svg>
       </button>
       {% endif %}
+      <div
+        id="header-tool-toast"
+        class="tool-toast"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      ></div>
     </div>
   </header>
 

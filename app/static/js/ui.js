@@ -2,11 +2,45 @@
   "use strict";
 
   var COOKIE_MAX_AGE = 31536000; // 1 year in seconds
+  var PRESS_DURATION_MS = 120;
+  var TOAST_DURATION_MS = 1500;
+  var LANG_SWITCH_STORAGE_KEY = "paperless_lang_switched";
   var NEXT_THEME = {
     system: "light",
     light: "dark",
     dark: "system",
   };
+  var toastTimer = null;
+
+  function triggerPressFeedback(btn) {
+    if (!btn) {
+      return;
+    }
+    btn.classList.remove("is-pressed");
+    // Force reflow so repeated fast clicks re-trigger the 120ms dip
+    void btn.offsetWidth;
+    btn.classList.add("is-pressed");
+    window.setTimeout(function () {
+      btn.classList.remove("is-pressed");
+    }, PRESS_DURATION_MS);
+  }
+
+  function showToolToast(message) {
+    var toast = document.getElementById("header-tool-toast");
+    if (!toast || !message) {
+      return;
+    }
+    if (toastTimer !== null) {
+      window.clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toast.textContent = message;
+    toast.classList.add("is-visible");
+    toastTimer = window.setTimeout(function () {
+      toast.classList.remove("is-visible");
+      toastTimer = null;
+    }, TOAST_DURATION_MS);
+  }
 
   function setCookie(name, value) {
     var secureAttr = window.location.protocol === "https:" ? "; Secure" : "";
@@ -62,25 +96,70 @@
       btn.setAttribute("aria-label", nextLabel);
       btn.setAttribute("title", nextLabel);
     }
+    btn.setAttribute("data-theme-icon", theme);
+  }
+
+  function getThemeToastText(btn, theme) {
+    var toastMap = {
+      system: btn.getAttribute("data-toast-system"),
+      light: btn.getAttribute("data-toast-light"),
+      dark: btn.getAttribute("data-toast-dark"),
+    };
+    return toastMap[theme] || "";
   }
 
   function handleThemeToggle(btn) {
     var root = document.documentElement;
     var current = root.getAttribute("data-theme") || "system";
     var next = NEXT_THEME[current] || "light";
+    triggerPressFeedback(btn);
     root.setAttribute("data-theme", next);
     setCookie("theme", next);
     updateThemeButtonLabel(btn, next);
+    showToolToast(getThemeToastText(btn, next));
     syncUserSettings({ theme: next });
   }
 
-  function handleLangToggle() {
+  function handleLangToggle(btn) {
     var root = document.documentElement;
     var current = root.getAttribute("lang") || "ru";
     var next = current === "ru" ? "en" : "ru";
+    triggerPressFeedback(btn);
     setCookie("lang", next);
+    try {
+      window.sessionStorage.setItem(LANG_SWITCH_STORAGE_KEY, next);
+    } catch (_err) {
+      // Ignore storage failures in restricted contexts
+    }
     syncUserSettings({ language: next });
     window.location.reload();
+  }
+
+  function handlePostLangReloadFeedback() {
+    var switchedTo = "";
+    try {
+      switchedTo = window.sessionStorage.getItem(LANG_SWITCH_STORAGE_KEY) || "";
+      if (switchedTo) {
+        window.sessionStorage.removeItem(LANG_SWITCH_STORAGE_KEY);
+      }
+    } catch (_err) {
+      return;
+    }
+    if (!switchedTo) {
+      return;
+    }
+    var langBtn = document.getElementById("lang-toggle");
+    if (!langBtn) {
+      return;
+    }
+    var labelEl = langBtn.querySelector(".lang-code-label");
+    if (labelEl) {
+      labelEl.classList.add("is-entering");
+      window.setTimeout(function () {
+        labelEl.classList.remove("is-entering");
+      }, 240);
+    }
+    showToolToast(langBtn.getAttribute("data-toast-label") || "");
   }
 
   function performLogout(btn) {
@@ -156,7 +235,7 @@
     var langBtn = target.closest('[data-action="toggle-lang"]');
     if (langBtn) {
       event.preventDefault();
-      handleLangToggle();
+      handleLangToggle(langBtn);
       return;
     }
     var logoutBtn = target.closest('[data-action="logout"]');
@@ -165,4 +244,6 @@
       handleLogout(logoutBtn);
     }
   });
+
+  handlePostLangReloadFeedback();
 })();

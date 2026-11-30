@@ -42,6 +42,73 @@
   border: 0;
   padding: 0;
   cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.rb:active,
+.rb.is-pressed {
+  transform: scale(0.92);
+}
+
+.theme-icon-stack {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+}
+
+.theme-icon {
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.75);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+:root[data-theme="system"] .theme-icon-system,
+:root:not([data-theme]) .theme-icon-system,
+:root[data-theme="light"] .theme-icon-light,
+:root[data-theme="dark"] .theme-icon-dark {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.lang-code-label {
+  display: inline-block;
+}
+
+.lang-code-label.is-entering {
+  animation: lang-code-enter 200ms ease both;
+}
+
+@keyframes lang-code-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb,
+  .theme-icon,
+  .tool-toast {
+    transition: none;
+  }
+
+  .rb:active,
+  .rb.is-pressed {
+    transform: none;
+  }
+
+  .lang-code-label.is-entering {
+    animation: none;
+  }
 }
 
 .rb svg,

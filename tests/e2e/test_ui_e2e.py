@@ -186,3 +186,117 @@ def test_save_screenshots_for_home_and_ui_in_both_themes_and_widths(
                     assert screenshot_path.stat().st_size > 0
 
     run_in_playwright(_scenario)
+
+
+def test_theme_and_language_toggle_feedback_icons_toast_and_reduced_motion(
+    run_in_playwright: PlaywrightRunner,
+    live_server_url: str,
+) -> None:
+    def _scenario(page: Page) -> None:
+        csp_errors: list[str] = []
+        page.on(
+            "console",
+            lambda msg: (
+                csp_errors.append(msg.text)
+                if "Content Security Policy" in msg.text or msg.type == "error"
+                else None
+            ),
+        )
+
+        _login_e2e_user(page, live_server_url)
+
+        for width, height in ((1440, 900), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.emulate_media(color_scheme="light", reduced_motion="no-preference")
+            page.context.add_cookies(
+                [
+                    {"name": "theme", "value": "system", "url": live_server_url},
+                    {"name": "lang", "value": "ru", "url": live_server_url},
+                ]
+            )
+            page.goto(f"{live_server_url}/", wait_until="networkidle")
+
+            theme_btn = page.locator("#theme-toggle")
+            lang_btn = page.locator("#lang-toggle")
+            toast = page.locator("#header-tool-toast")
+            assert toast.get_attribute("aria-live") == "polite"
+
+            # Initial system state
+            assert theme_btn.get_attribute("data-theme-icon") == "system"
+            assert theme_btn.get_attribute("aria-label") == "Тема: как в системе. Сменить"
+
+            # Click 1: system -> light (sun icon + aria-label + toast)
+            theme_btn.click()
+            assert theme_btn.get_attribute("data-theme-icon") == "light"
+            assert theme_btn.get_attribute("aria-label") == "Тема: светлая. Сменить"
+            assert theme_btn.get_attribute("title") == "Тема: светлая. Сменить"
+            assert "is-visible" in (toast.get_attribute("class") or "")
+            assert toast.inner_text().strip() == "Светлая тема"
+            assert not _has_horizontal_scroll(page)
+
+            # Click 2: light -> dark (moon icon + aria-label + toast)
+            theme_btn.click()
+            assert theme_btn.get_attribute("data-theme-icon") == "dark"
+            assert theme_btn.get_attribute("aria-label") == "Тема: тёмная. Сменить"
+            assert toast.inner_text().strip() == "Тёмная тема"
+            assert not _has_horizontal_scroll(page)
+
+            # Click 3: dark -> system (half-circle icon + aria-label + toast)
+            theme_btn.click()
+            assert theme_btn.get_attribute("data-theme-icon") == "system"
+            assert theme_btn.get_attribute("aria-label") == "Тема: как в системе. Сменить"
+            assert toast.inner_text().strip() == "Как в системе"
+
+            # Language switch RU -> EN -> RU updates label, aria-label, and shows toast
+            assert lang_btn.inner_text().strip() == "RU"
+            assert lang_btn.get_attribute("aria-label") == "Язык: русский. Сменить"
+            lang_btn.click()
+            page.wait_for_load_state("networkidle")
+            assert lang_btn.inner_text().strip() == "EN"
+            assert lang_btn.get_attribute("aria-label") == "Language: English. Switch"
+            assert "is-visible" in (toast.get_attribute("class") or "")
+            assert toast.inner_text().strip() == "English"
+
+            lang_btn.click()
+            page.wait_for_load_state("networkidle")
+            assert lang_btn.inner_text().strip() == "RU"
+            assert "is-visible" in (toast.get_attribute("class") or "")
+            assert toast.inner_text().strip() == "Русский"
+
+        # prefers-reduced-motion: animations/transitions disabled, toast still appears
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.emulate_media(reduced_motion="reduce")
+        page.goto(f"{live_server_url}/", wait_until="networkidle")
+
+        durations = page.evaluate(
+            """() => {
+                const btn = document.getElementById("theme-toggle");
+                const icon = document.querySelector(".theme-icon-light");
+                const toast = document.getElementById("header-tool-toast");
+                const langLabel = document.querySelector(".lang-code-label");
+                langLabel.classList.add("is-entering");
+                return {
+                    btnTransition: getComputedStyle(btn).transitionDuration,
+                    iconTransition: getComputedStyle(icon).transitionDuration,
+                    toastTransition: getComputedStyle(toast).transitionDuration,
+                    langAnimation: getComputedStyle(langLabel).animationName,
+                };
+            }"""
+        )
+        assert durations["btnTransition"] == "0s"
+        assert durations["iconTransition"] == "0s"
+        assert durations["toastTransition"] == "0s"
+        assert durations["langAnimation"] == "none"
+
+        page.locator("#theme-toggle").click()
+        toast = page.locator("#header-tool-toast")
+        assert "is-visible" in (toast.get_attribute("class") or "")
+        assert toast.inner_text().strip() == "Светлая тема"
+        # Reset theme back to system so e2e user profile stays clean
+        page.locator("#theme-toggle").click()
+        page.locator("#theme-toggle").click()
+        assert page.locator("html").get_attribute("data-theme") == "system"
+
+        assert csp_errors == [], f"Unexpected console/CSP errors: {csp_errors}"
+
+    run_in_playwright(_scenario)
