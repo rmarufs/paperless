@@ -460,11 +460,16 @@
 }
 
 .row-menu-btn:hover,
-.row-menu-btn:focus-visible,
 .row-menu-btn[aria-expanded="true"] {
   background: var(--accent-soft);
   color: var(--on-soft);
-  outline: none;
+}
+
+.row-menu-btn:focus-visible {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .row-menu-btn svg {

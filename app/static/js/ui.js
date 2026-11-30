@@ -210,6 +210,8 @@
       function () {
         if (dialog.returnValue === "confirm") {
           performLogout(btn);
+        } else if (btn && document.contains(btn)) {
+          btn.focus();
         }
       },
       { once: true }

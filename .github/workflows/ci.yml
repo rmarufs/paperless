@@ -13,13 +13,13 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_DB: paperless_test
+          POSTGRES_DB: postgres
           POSTGRES_USER: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d paperless_test"
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
@@ -43,10 +43,23 @@ jobs:
           python-version: "3.14"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y antiword
+        run: sudo apt-get update && sudo apt-get install -y antiword postgresql-client
+
+      - name: Prepare PostgreSQL databases, pg_trgm, and paperless_app role
+        run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE DATABASE paperless;
+          CREATE DATABASE paperless_test;
+          CREATE ROLE paperless_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+          SQL
+          psql -h localhost -U postgres -d paperless -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+          psql -h localhost -U postgres -d paperless_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+
+      - name: Apply database migrations
+        run: alembic upgrade head
 
       - name: Install Playwright Chromium
         run: playwright install --with-deps chromium
@@ -61,4 +74,12 @@ jobs:
         run: mypy app
 
       - name: Run pytest
-        run: pytest
+        run: pytest --junitxml=test-results/pytest-report.xml
+
+      - name: Upload Playwright screenshots and test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-and-test-results
+          path: test-results/
+          if-no-files-found: ignore

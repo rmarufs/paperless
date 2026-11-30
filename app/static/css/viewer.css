@@ -242,7 +242,8 @@ body.viewer-page nav.nav {
   scroll-margin-top: 70px;
 }
 
-.doc h1 {
+.doc h1,
+.doc .doc-h1 {
   font-size: 20px;
 }
 

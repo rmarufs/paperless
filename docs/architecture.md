@@ -41,3 +41,9 @@ Supabase Auth хранит пароли и шлёт письма. Наш сер�
 ## Чат
 Агент с одним инструментом `search_documents`, до 3 вызовов, ответ потоком SSE,
 ссылки только на фрагменты из результатов поиска.
+
+
+## Защита
+- **Ограничения частоты (`app/core/rate_limit.py`):** скользящее окно в памяти процесса (вход 5/мин на IP+email и 20/мин на IP, регистрация 3/мин на IP, сброс пароля 3/ч на email, загрузка файлов 30/мин на пользователя); `X-Forwarded-For` учитывается только при `TRUST_PROXY=true`.
+- **Заголовки, cookie и ошибки (`app/core/security.py`):** строгий `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy`, `Strict-Transport-Security` в `production`; cookie `SameSite=Lax`, `HttpOnly` для токенов, `Secure` в `production`; отсечка тел > 10 МБ на `413`; своя страница `500` и JSON-ошибки `/api` без трассировки; `X-Request-ID` и безопасные логи.
+- **Проверка настроек продакшена:** при `ENV=production` приложение не запускается без надёжного `SECRET_KEY` (≥ 32 символов, не из `.env.example`), без `OPENROUTER_API_KEY`, при `fake`-провайдерах, включённом `FAKE_LLM_MODE` или роли БД с `SUPERUSER`/`BYPASSRLS` (`pg_roles`), а `/docs`, `/redoc` и `/openapi.json` отключены.

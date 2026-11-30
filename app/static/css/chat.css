@@ -146,11 +146,16 @@ body.chat-page nav.nav {
   flex-shrink: 0;
 }
 
-.newc:hover,
+.newc:hover {
+  border-color: var(--accent);
+  color: var(--on-soft);
+}
+
 .newc:focus-visible {
   border-color: var(--accent);
   color: var(--on-soft);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .side {

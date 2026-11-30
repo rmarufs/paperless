@@ -456,6 +456,9 @@
   if (tocDialog) {
     tocDialog.addEventListener("close", function () {
       tocDialog.returnValue = "";
+      if (tocOpenBtn && document.contains(tocOpenBtn)) {
+        tocOpenBtn.focus();
+      }
     });
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       var pressedOutside = false;

@@ -346,12 +346,15 @@ class _ViewerHTMLProcessor(HTMLParser):
             return
         tag, attrs = self._pending_heading
         self._pending_heading = None
+        output_tag = "h2" if tag == "h1" else tag
         final_attrs = list(attrs)
+        if tag == "h1":
+            final_attrs.append(("class", "doc-h1"))
         if anchor_id is not None:
             final_attrs.append(("id", anchor_id))
         if sheet_name is not None:
             final_attrs.append(("data-sheet", sheet_name))
-        self._out.append(f"<{tag}{_format_attrs(final_attrs)}>")
+        self._out.append(f"<{output_tag}{_format_attrs(final_attrs)}>")
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._flush_pending_heading()
@@ -390,7 +393,8 @@ class _ViewerHTMLProcessor(HTMLParser):
             return
         if self._tag_stack:
             self._tag_stack.pop()
-        self._out.append(f"</{tag}>")
+        output_tag = "h2" if tag == "h1" else tag
+        self._out.append(f"</{output_tag}>")
         if tag == "table":
             self._out.append("</div>")
 

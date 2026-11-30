@@ -714,6 +714,7 @@
         if (btn.disabled) {
           return;
         }
+        state.dialogReturnFocus = trigger;
         closeMenu(false);
         item.onSelect();
       });
@@ -1006,8 +1007,12 @@
       confirmDialog.returnValue = "";
       var action = state.pendingConfirmAction;
       state.pendingConfirmAction = null;
+      var returnTarget = state.dialogReturnFocus;
+      state.dialogReturnFocus = null;
       if (decision === "confirm" && typeof action === "function") {
         action();
+      } else if (returnTarget && document.contains(returnTarget)) {
+        returnTarget.focus();
       }
     });
   }
@@ -1053,6 +1058,11 @@
   if (moveDialog) {
     moveDialog.addEventListener("close", function () {
       moveDialog.returnValue = "";
+      var returnTarget = state.dialogReturnFocus;
+      state.dialogReturnFocus = null;
+      if (returnTarget && document.contains(returnTarget)) {
+        returnTarget.focus();
+      }
     });
   }
 

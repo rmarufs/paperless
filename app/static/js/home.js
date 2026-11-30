@@ -287,6 +287,7 @@
     renameBtn.className = "action-menu-item";
     renameBtn.textContent = tr("home.chats.rename");
     renameBtn.addEventListener("click", function () {
+      state.dialogReturnFocus = trigger;
       closeMenu();
       openRenameDialog(chat);
     });
@@ -297,6 +298,7 @@
     delBtn.className = "action-menu-item danger";
     delBtn.textContent = tr("home.chats.delete");
     delBtn.addEventListener("click", function () {
+      state.dialogReturnFocus = trigger;
       closeMenu();
       openDeleteDialog(chat);
     });
@@ -994,6 +996,11 @@
     });
     renameDialog.addEventListener("close", function () {
       state.pendingRenameChat = null;
+      var returnTarget = state.dialogReturnFocus;
+      state.dialogReturnFocus = null;
+      if (returnTarget && document.contains(returnTarget)) {
+        returnTarget.focus();
+      }
     });
   }
 
@@ -1043,8 +1050,12 @@
     deleteDialog.addEventListener("close", function () {
       var pending = state.pendingDeleteChat;
       state.pendingDeleteChat = null;
+      var returnTarget = state.dialogReturnFocus;
+      state.dialogReturnFocus = null;
       if (deleteDialog.returnValue === "confirm" && pending) {
         deleteChat(pending.id);
+      } else if (returnTarget && document.contains(returnTarget)) {
+        returnTarget.focus();
       }
     });
   }

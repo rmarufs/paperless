@@ -197,11 +197,16 @@
   text-decoration: none;
 }
 
-.cc.new:hover,
+.cc.new:hover {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
 .cc.new:focus-visible {
   border-color: var(--accent);
   background: var(--surface);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .cc.new .plus {
@@ -352,11 +357,16 @@
 }
 
 .chat-menu-btn:hover,
-.chat-menu-btn:focus-visible,
 .chat-menu-btn[aria-expanded="true"] {
   background: var(--accent-soft);
   color: var(--on-soft);
-  outline: none;
+}
+
+.chat-menu-btn:focus-visible {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .chat-menu-btn svg {
