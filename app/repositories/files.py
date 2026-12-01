@@ -327,3 +327,22 @@ class FileRepository:
         """System-wide startup recovery via SECURITY DEFINER DB function."""
         result = await session.execute(text("SELECT app.mark_interrupted_processing_files()"))
         return int(result.scalar_one())
+
+    async def list_ready_file_refs(
+        self,
+        session: AsyncSession,
+        user_id: UUID | None = None,
+        *,
+        file_id: UUID | None = None,
+    ) -> list[tuple[UUID, UUID]]:
+        stmt = (
+            select(File.user_id, File.id)
+            .where(File.status == "ready")
+            .order_by(File.created_at.asc(), File.id.asc())
+        )
+        if user_id is not None:
+            stmt = stmt.where(File.user_id == user_id)
+        if file_id is not None:
+            stmt = stmt.where(File.id == file_id)
+        result = await session.execute(stmt)
+        return [(row[0], row[1]) for row in result.all()]

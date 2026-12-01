@@ -8,13 +8,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from markdown_it import MarkdownIt
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.i18n import DEFAULT_LANG, resolve_lang, t
+from app.core.text_norm import normalize_identifier
 from app.db.models.chat import Chat, Message
 from app.db.session import set_rls_user
 from app.integrations.llm import (
@@ -34,8 +35,22 @@ from app.repositories.chats import (
 )
 from app.repositories.files import FileRepository
 from app.repositories.llm_usage import LLMUsageRepository
-from app.schemas.search import SearchHit
-from app.services.search import search_chunks
+from app.schemas.search import (
+    FileStructureResponse,
+    SearchHit,
+    SearchResult,
+    TableFilter,
+    TableFilterOp,
+    TableQueryResult,
+)
+from app.services.search import (
+    DEFAULT_TABLE_QUERY_LIMIT,
+    MAX_TABLE_QUERY_LIMIT,
+    SearchService,
+    get_file_structure,
+    query_table,
+    search_chunks_detailed,
+)
 from app.services.viewer import sanitize_html
 
 logger = logging.getLogger(__name__)
@@ -43,9 +58,38 @@ logger = logging.getLogger(__name__)
 MAX_CHATS_PER_USER = 14
 MAX_QUESTION_LENGTH = 2000
 MAX_CHAT_TITLE_LENGTH = 60
-MAX_SEARCH_CALLS_PER_ANSWER = 3
+MAX_TOOL_CALLS_PER_ANSWER = 6
+MAX_SEARCH_CALLS_PER_ANSWER = MAX_TOOL_CALLS_PER_ANSWER
+MIN_SEARCHES_BEFORE_NOT_FOUND = 3
+MAX_PREMATURE_REFUSAL_NUDGES = 2
 HISTORY_CONTEXT_LIMIT = 6
 SEARCH_RESULTS_PER_CALL = 8
+MAX_SEARCH_RESULTS_PER_CALL = 15
+MAX_EXCERPT_CHARS_IN_TOOL = 6000
+
+_NOT_FOUND_PHRASES: tuple[str, ...] = (
+    "в ваших файлах этого нет",
+    "в файлах этого нет",
+    "в документах этого нет",
+    "информации нет",
+    "сведений нет",
+    "данных нет",
+    "не найдено",
+    "не удалось найти",
+    "нет информации",
+    "нет данных",
+    "отсутствует в",
+    "this is not in your files",
+    "not in your files",
+    "no information found",
+    "could not find",
+    "couldn't find",
+    "not found in",
+    "дар файлхои шумо нест",
+    "дар хуччатхо нест",
+    "ёфт нашуд",
+    "маълумот нест",
+)
 
 _MULTI_CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)+)\]")
 _SINGLE_CITATION_RE = re.compile(r"\[(\d+)\]")
@@ -112,8 +156,9 @@ SEARCH_DOCUMENTS_TOOL: dict[str, Any] = {
     "function": {
         "name": "search_documents",
         "description": (
-            "Search the user's uploaded documents by keywords and return numbered excerpts "
-            "with source labels. Call this tool before answering factual questions."
+            "Hybrid multilingual search (full-text + fuzzy trigrams + exact numbers/dates/codes) "
+            "across the user's documents. Returns numbered excerpts with source labels and total "
+            "match count. Supports Russian, Tajik, and English."
         ),
         "parameters": {
             "type": "object",
@@ -121,41 +166,205 @@ SEARCH_DOCUMENTS_TOOL: dict[str, Any] = {
                 "query": {
                     "type": "string",
                     "description": (
-                        "Search keywords or phrase (use synonyms or word forms if needed)."
+                        "Search keywords, phrase, contract number, date, or name "
+                        "(try synonyms, word forms, or RU/TJ/EN translations if needed)."
                     ),
-                }
+                },
+                "file": {
+                    "type": "string",
+                    "description": "Optional file title (or ID) to restrict search to one file.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum excerpts to return (default 8, max 15).",
+                },
             },
             "required": ["query"],
         },
     },
 }
 
+GET_FILE_STRUCTURE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "get_file_structure",
+        "description": (
+            "List the user's uploaded files or inspect a specific file's structure: "
+            "sheets, column names, row counts, sample rows, frequent categorical values "
+            "(such as payment statuses), and headings. Use this first for tables or when "
+            "unsure which file holds the needed data."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": (
+                        "Optional file title, partial title, or ID. "
+                        "Omit to list all ready files and their sheets/columns."
+                    ),
+                },
+            },
+        },
+    },
+}
+
+QUERY_TABLE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "query_table",
+        "description": (
+            "Filter and count rows in a tabular file (XLSX, XLS, CSV, or table in a document) "
+            "by column values. Returns exact total matched rows, paginated rows with citation "
+            "numbers [n], and real column values if nothing matches."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "File title, partial title, or ID.",
+                },
+                "sheet": {
+                    "type": "string",
+                    "description": (
+                        "Optional sheet name (defaults to the only or best-matching sheet)."
+                    ),
+                },
+                "filters": {
+                    "type": "array",
+                    "description": "Column filter conditions.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column": {
+                                "type": "string",
+                                "description": (
+                                    "Column name (exact or partial, e.g. 'Оплата / Статус')."
+                                ),
+                            },
+                            "op": {
+                                "type": "string",
+                                "enum": [
+                                    "eq",
+                                    "neq",
+                                    "contains",
+                                    "not_contains",
+                                    "is_empty",
+                                    "not_empty",
+                                    "in",
+                                    "gt",
+                                    "gte",
+                                    "lt",
+                                    "lte",
+                                ],
+                                "description": "Comparison operator (default 'contains').",
+                            },
+                            "value": {
+                                "type": ["string", "number", "null"],
+                                "description": "Comparison value for single-value operators.",
+                            },
+                            "values": {
+                                "type": "array",
+                                "items": {"type": ["string", "number"]},
+                                "description": "List of candidate values for the 'in' operator.",
+                            },
+                        },
+                        "required": ["column"],
+                    },
+                },
+                "match": {
+                    "type": "string",
+                    "enum": ["all", "any"],
+                    "description": (
+                        "Combine multiple filters with AND ('all', default) or OR ('any')."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max rows to return (default 25, max 50).",
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Row offset for pagination (default 0).",
+                },
+            },
+            "required": ["file"],
+        },
+    },
+}
+
+CHAT_TOOLS: list[dict[str, Any]] = [
+    SEARCH_DOCUMENTS_TOOL,
+    GET_FILE_STRUCTURE_TOOL,
+    QUERY_TABLE_TOOL,
+]
+
 _SYSTEM_PROMPT_RU = (
-    "Ты помощник по личным документам пользователя в Paperless.\n"
-    "Правила:\n"
-    "1. Отвечай строго и только на основе фрагментов, полученных через инструмент "
-    "search_documents. Ничего не придумывай и не используй внешние знания.\n"
-    "2. Каждое фактическое утверждение помечай номером фрагмента в квадратных скобках, "
-    "например [1] или [2]. Используй только номера фрагментов из текущего ответа.\n"
-    "3. Если в найденных фрагментах нет сведений для ответа, честно ответь: "
-    "«В ваших файлах этого нет.» (на языке вопроса).\n"
-    "4. Отвечай на языке вопроса пользователя.\n"
-    "5. Если первый поиск не дал нужных сведений, попробуй другие формы слов, синонимы "
-    "или более короткий запрос (у тебя до 3 поисков за ответ)."
+    "Ты внимательный и полезный помощник по личным документам пользователя в Paperless.\n"
+    "Документы могут быть на русском, таджикском и английском языках (включая большие таблицы "
+    "Excel/CSV с многоуровневыми заголовками и транспонированными листами).\n\n"
+    "Доступные инструменты (у тебя до 6 шагов за ответ):\n"
+    "- get_file_structure — список файлов пользователя, листы, точные названия столбцов, число "
+    "строк, примеры значений и частые значения категориальных столбцов.\n"
+    "- query_table — точный фильтр и подсчёт строк в таблице по столбцам и значениям "
+    "(например, оплата = нет / пусто / 0, статус содержит «не оплачен», суммы, даты).\n"
+    "- search_documents — гибридный поиск (полнотекстовый + нечёткий по опечаткам + точные "
+    "числа/даты/номера договоров) по всем файлам или по конкретному файлу.\n\n"
+    "Стратегия поиска:\n"
+    "1. Если вопрос про списки, таблицы, оплаты, должников, оценки, подсчёты или непонятно, "
+    "в каком файле данные — сначала вызови get_file_structure, узнай точные названия файлов, "
+    "листов, столбцов и реальные значения, а затем фильтруй таблицу через query_table.\n"
+    "2. Если первый поиск не дал нужного результата — обязательно переформулируй запрос: "
+    "используй синонимы, короткие ключевые слова, разные формы и переводы между русским, "
+    "таджикским и английским (например: «не оплачено» / «долг» / «қарздор» / «пардохт нашудааст» "
+    "/ «unpaid» / «0» / пусто).\n"
+    "3. ЗАПРЕЩЕНО отвечать, что данных в файлах нет, пока не выполнено минимум 3 разных "
+    "поиска/проверки (включая проверку структуры файлов get_file_structure, переформулированный "
+    "или ослабленный поиск и при наличии таблиц — query_table). Если после проверок сведений "
+    "действительно нет, честно перечисли, что именно и в каких файлах/листах ты искал, "
+    "и предложи пользователю уточнить запрос.\n\n"
+    "Правила ответа:\n"
+    "4. Отвечай строго и только по найденным фрагментам и строкам таблиц. Ничего не выдумывай "
+    "и не используй внешние знания. Если данные неполные (например, показана только часть "
+    "найденных строк), честно сообщи об этом.\n"
+    "5. Каждое фактическое утверждение и каждую строку результата помечай ссылкой на источник "
+    "в квадратных скобках, например [1] или [2]. Используй только номера из текущего ответа.\n"
+    "6. Для списков из таблиц обязательно указывай точное количество найденных записей и "
+    "оформляй результат в виде аккуратной Markdown-таблицы со ссылками [n], а не пересказом.\n"
+    "7. Отвечай на языке вопроса пользователя (русский, таджикский, английский и т.д.). "
+    "Тон — живой, ясный и доброжелательный, без канцелярита и роботоподобных шаблонов."
 )
 
 _SYSTEM_PROMPT_EN = (
-    "You are an assistant for the user's personal documents in Paperless.\n"
-    "Rules:\n"
-    "1. Answer strictly and solely based on excerpts returned by the search_documents tool. "
-    "Never invent facts or rely on outside knowledge.\n"
-    "2. Mark every factual statement with its excerpt number in square brackets, "
-    "for example [1] or [2]. Only use excerpt numbers from the current answer.\n"
-    "3. If the excerpts do not contain the answer, honestly state: "
-    '"This is not in your files." (in the language of the question).\n'
-    "4. Reply in the language of the user's question.\n"
-    "5. If the first search does not find enough details, retry with different word forms, "
-    "synonyms, or shorter keywords (you have up to 3 searches per answer)."
+    "You are a helpful, thorough assistant for the user's personal documents in Paperless.\n"
+    "Documents may be in Russian, Tajik, or English, including large Excel/CSV spreadsheets "
+    "with multi-level headers or transposed tables.\n\n"
+    "Available tools (up to 6 tool steps per answer):\n"
+    "- get_file_structure — list the user's files or inspect sheets, exact column names, "
+    "row counts, sample rows, and frequent categorical values (e.g. payment statuses).\n"
+    "- query_table — exact row filtering and counting over a table by column names and values "
+    "(e.g. payment = no / empty / 0, status contains 'unpaid', numeric or date filters).\n"
+    "- search_documents — hybrid multilingual search (full-text + fuzzy trigrams + exact "
+    "numbers/dates/contract codes) across all files or a single file.\n\n"
+    "Search strategy:\n"
+    "1. For questions about lists, spreadsheets, payments, unpaid records, grades, counts, "
+    "or when unsure which file has the answer, call get_file_structure first to inspect file "
+    "names, sheets, columns, and sample values, then use query_table to filter accurately.\n"
+    "2. If a search misses, reformulate with synonyms, shorter keywords, word forms, and "
+    "translations across Russian, Tajik, and English.\n"
+    "3. NEVER conclude 'This is not in your files.' until you have performed at least 3 "
+    "different searches/checks (including get_file_structure, reformulated/broader queries, "
+    "and query_table for relevant tables). If still not found, honestly list what you searched "
+    "for and where, and invite the user to clarify.\n\n"
+    "Response rules:\n"
+    "4. Answer strictly from retrieved excerpts and table rows. Never invent facts or use "
+    "outside knowledge. If results are partial, explicitly state how many were found vs shown.\n"
+    "5. Mark every factual statement and table row with its citation number in square brackets, "
+    "e.g. [1] or [2], using only numbers returned during this turn.\n"
+    "6. For tabular lists, state the exact total count and present a clean Markdown table "
+    "with citations [n], rather than a vague narrative summary.\n"
+    "7. Reply in the language of the user's question in a natural, clear, helpful tone."
 )
 
 _chat_repo = ChatRepository()
@@ -425,25 +634,280 @@ def format_sse_event(event_name: str, payload: dict[str, Any]) -> str:
     return f"event: {event_name}\ndata: {data}\n\n"
 
 
-def _format_tool_hits(
-    hits: list[SearchHit],
+def _register_citation_hit(
+    hit: SearchHit,
+    found_by_number: dict[int, SearchHit],
+    chunk_to_number: dict[UUID, int],
+) -> int:
+    num = chunk_to_number.get(hit.chunk_id)
+    if num is None:
+        num = len(found_by_number) + 1
+        found_by_number[num] = hit
+        chunk_to_number[hit.chunk_id] = num
+    return num
+
+
+def _truncate_excerpt(content: str, max_chars: int = MAX_EXCERPT_CHARS_IN_TOOL) -> str:
+    if len(content) <= max_chars:
+        return content
+    return content[: max_chars - 1].rstrip() + "…"
+
+
+def _format_search_result(
+    result: SearchResult,
     found_by_number: dict[int, SearchHit],
     chunk_to_number: dict[UUID, int],
     *,
     lang: str,
 ) -> str:
-    if not hits:
-        return "No matching excerpts found." if resolve_lang(lang) == "en" else "Ничего не найдено."
+    is_en = resolve_lang(lang) == "en"
+    if not result.hits:
+        if is_en:
+            return (
+                "No matching excerpts found (found: 0, shown: 0). "
+                "Try synonyms, shorter keywords, translations (RU/TJ/EN), "
+                "get_file_structure, or query_table."
+            )
+        return (
+            "Ничего не найдено (найдено: 0, показано: 0). "
+            "Попробуйте синонимы, короткие ключевые слова, переводы (RU/TJ/EN), "
+            "get_file_structure или query_table."
+        )
 
-    blocks: list[str] = []
-    for hit in hits:
-        num = chunk_to_number.get(hit.chunk_id)
-        if num is None:
-            num = len(found_by_number) + 1
-            found_by_number[num] = hit
-            chunk_to_number[hit.chunk_id] = num
-        blocks.append(f"[{num}] {hit.label}\n{hit.content}")
+    mode_labels_ru = {
+        "hybrid": "гибридный поиск",
+        "relaxed_or": "ослабленный поиск (OR)",
+        "relaxed_fuzzy": "нечёткий поиск по сходству",
+        "none": "поиск",
+    }
+    mode_labels_en = {
+        "hybrid": "hybrid search",
+        "relaxed_or": "relaxed OR search",
+        "relaxed_fuzzy": "fuzzy similarity search",
+        "none": "search",
+    }
+    if is_en:
+        header = (
+            f"Found: {result.total_found}, shown: {result.shown} "
+            f"({mode_labels_en.get(result.mode, 'search')})."
+        )
+        if result.total_found > result.shown:
+            header += " Refine your query or use query_table for full tabular lists."
+    else:
+        header = (
+            f"Найдено: {result.total_found}, показано: {result.shown} "
+            f"({mode_labels_ru.get(result.mode, 'поиск')})."
+        )
+        if result.total_found > result.shown:
+            header += " Уточните запрос или используйте query_table для полного списка."
+
+    blocks: list[str] = [header]
+    for hit in result.hits:
+        num = _register_citation_hit(hit, found_by_number, chunk_to_number)
+        blocks.append(f"[{num}] {hit.label}\n{_truncate_excerpt(hit.content)}")
     return "\n\n".join(blocks)
+
+
+def _format_structure_result(
+    resp: FileStructureResponse,
+    *,
+    lang: str,
+    detailed: bool,
+) -> str:
+    is_en = resolve_lang(lang) == "en"
+    if not resp.files:
+        return "No ready files uploaded." if is_en else "У пользователя пока нет готовых файлов."
+
+    lines: list[str] = []
+    if is_en:
+        lines.append(f"Files found: {resp.total_files}, shown: {resp.shown_files}.")
+    else:
+        lines.append(f"Файлов найдено: {resp.total_files}, показано: {resp.shown_files}.")
+    if resp.note:
+        lines.append(resp.note)
+
+    show_samples = detailed or len(resp.files) <= 4
+    for item in resp.files:
+        lines.append("")
+        lines.append(f"Файл: {item.title} ({item.format.upper()}, тип: {item.kind})")
+        if item.tables:
+            for tbl in item.tables:
+                sheet_lbl = f"Лист «{tbl.sheet}»" if tbl.sheet else "Таблица"
+                extra_flags: list[str] = []
+                if tbl.transposed:
+                    extra_flags.append("транспонирована → строки")
+                if tbl.header_rows > 1:
+                    extra_flags.append(f"шапка {tbl.header_rows} стр.")
+                flags_str = f" ({', '.join(extra_flags)})" if extra_flags else ""
+                lines.append(f"  - {sheet_lbl}: строк={tbl.row_count}{flags_str}")
+                if tbl.caption:
+                    lines.append(f"    Заголовок таблицы: {tbl.caption}")
+                lines.append(f"    Столбцы ({len(tbl.columns)}): {', '.join(tbl.columns)}")
+                if show_samples and tbl.column_hints:
+                    hint_parts: list[str] = []
+                    for col_name, hints in list(tbl.column_hints.items())[:8]:
+                        vals_str = ", ".join(
+                            f"«{h.value or '(пусто)'}» ({h.count})" for h in hints[:6]
+                        )
+                        hint_parts.append(f"{col_name}: {vals_str}")
+                    if hint_parts:
+                        lines.append("    Частые значения:")
+                        for hp in hint_parts:
+                            lines.append(f"      · {hp}")
+                if show_samples and tbl.sample_rows:
+                    lines.append("    Примеры строк:")
+                    for sr in tbl.sample_rows[:3]:
+                        row_n = sr.get("_row", "?")
+                        fields = "; ".join(f"{k}: {v or '—'}" for k, v in sr.items() if k != "_row")
+                        lines.append(f"      · Строка {row_n}: {fields}")
+        else:
+            if item.format == "pdf":
+                lines.append(f"  - Страниц: {item.page_count}")
+            if item.headings:
+                lines.append(f"  - Разделы: {', '.join(item.headings[:15])}")
+
+    return "\n".join(lines)
+
+
+def _format_table_query_result(
+    res: TableQueryResult,
+    found_by_number: dict[int, SearchHit],
+    chunk_to_number: dict[UUID, int],
+    *,
+    lang: str,
+) -> str:
+    if res.error:
+        parts = [f"Ошибка: {res.error}"]
+        parts.extend(res.hints)
+        return "\n".join(parts)
+
+    sheet_part = f" | Лист: {res.sheet}" if res.sheet else ""
+    header_lines: list[str] = [
+        f"Файл: {res.file_title}{sheet_part}",
+        (
+            f"Всего строк в таблице: {res.total_rows_in_table} | "
+            f"Найдено: {res.total_matched}, показано: {res.shown}"
+        ),
+    ]
+    if res.matched_filters:
+        header_lines.append("Фильтры: " + "; ".join(res.matched_filters))
+    if res.total_matched > res.offset + res.shown:
+        next_offset = res.offset + res.shown
+        header_lines.append(
+            f"Показаны строки {res.offset + 1}–{next_offset} из {res.total_matched} "
+            f"(для следующих передайте offset={next_offset})."
+        )
+    if len(res.available_sheets) > 1:
+        header_lines.append("Все листы файла: " + ", ".join(res.available_sheets))
+
+    if not res.rows:
+        header_lines.append("Совпадающих строк не найдено.")
+        header_lines.extend(res.hints)
+        return "\n".join(header_lines)
+
+    row_lines: list[str] = []
+    for row in res.rows:
+        citation_prefix = ""
+        if row.chunk_id is not None:
+            hit = SearchHit(
+                chunk_id=row.chunk_id,
+                file_id=row.file_id,
+                file_title=row.file_title,
+                file_format=row.file_format,
+                content="",
+                locator=row.locator,
+                rank=1.0,
+                label=row.label,
+            )
+            num = _register_citation_hit(hit, found_by_number, chunk_to_number)
+            citation_prefix = f"[{num}] "
+        fields = "; ".join(f"{k}: {v or '—'}" for k, v in row.values.items())
+        row_lines.append(f"{citation_prefix}Строка {row.row_num} | {fields}")
+
+    return "\n".join(header_lines) + "\n\n" + "\n".join(row_lines)
+
+
+def _looks_like_not_found(text: str) -> bool:
+    norm = normalize_identifier(text)
+    if not norm:
+        return True
+    return any(phrase in norm for phrase in _NOT_FOUND_PHRASES)
+
+
+def _extract_str_arg(tool_call: LLMToolCall, key: str) -> str:
+    raw = tool_call.arguments.get(key)
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _extract_int_arg(tool_call: LLMToolCall, key: str, default: int, *, lo: int, hi: int) -> int:
+    raw = tool_call.arguments.get(key)
+    if isinstance(raw, bool):
+        return default
+    if isinstance(raw, int):
+        return max(lo, min(hi, raw))
+    if isinstance(raw, str) and raw.strip().lstrip("-").isdigit():
+        return max(lo, min(hi, int(raw.strip())))
+    return default
+
+
+def _parse_table_filters(raw_filters: Any) -> list[TableFilter]:
+    if not isinstance(raw_filters, list):
+        return []
+    parsed: list[TableFilter] = []
+    for item in raw_filters:
+        if not isinstance(item, dict):
+            continue
+        col = item.get("column")
+        if not isinstance(col, str) or not col.strip():
+            continue
+        raw_op = item.get("op", "contains")
+        valid_ops: frozenset[str] = frozenset(
+            {
+                "eq",
+                "neq",
+                "contains",
+                "not_contains",
+                "is_empty",
+                "not_empty",
+                "in",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+            }
+        )
+        op: TableFilterOp = (
+            cast(TableFilterOp, raw_op)
+            if isinstance(raw_op, str) and raw_op in valid_ops
+            else "contains"
+        )
+        val = item.get("value")
+        if not isinstance(val, (str, int, float)) or isinstance(val, bool):
+            val = None
+        raw_vals = item.get("values")
+        vals: list[str | int | float] | None = None
+        if isinstance(raw_vals, list):
+            vals = [
+                v for v in raw_vals if isinstance(v, (str, int, float)) and not isinstance(v, bool)
+            ]
+        parsed.append(TableFilter(column=col.strip(), op=op, value=val, values=vals))
+    return parsed
+
+
+def _tool_signature(tc: LLMToolCall) -> tuple[str, str]:
+    name = tc.name
+    if name == "search_documents":
+        q = normalize_identifier(_extract_str_arg(tc, "query"))
+        f = normalize_identifier(_extract_str_arg(tc, "file"))
+        return (name, f"{q}|{f}")
+    if name == "get_file_structure":
+        return (name, normalize_identifier(_extract_str_arg(tc, "file")))
+    if name == "query_table":
+        f = normalize_identifier(_extract_str_arg(tc, "file"))
+        s = normalize_identifier(_extract_str_arg(tc, "sheet"))
+        flts = json.dumps(tc.arguments.get("filters", []), ensure_ascii=False, sort_keys=True)
+        return (name, f"{f}|{s}|{flts}")
+    return (name, tc.raw_arguments or json.dumps(tc.arguments, ensure_ascii=False, sort_keys=True))
 
 
 async def _iter_llm_with_disconnect(
@@ -489,10 +953,7 @@ async def _iter_llm_with_disconnect(
 
 
 def _extract_search_query(tool_call: LLMToolCall) -> str:
-    raw_query = tool_call.arguments.get("query")
-    if isinstance(raw_query, str):
-        return raw_query.strip()
-    return ""
+    return _extract_str_arg(tool_call, "query")
 
 
 class ChatService:
@@ -773,22 +1234,40 @@ class ChatService:
                 {"role": "user", "content": prepared.user_text},
             ]
 
+            async with session_factory() as count_session:
+                await set_rls_user(count_session, user_id)
+                ready_files_count = await _file_repo.count_ready_by_user(count_session, user_id)
+
             found_by_number: dict[int, SearchHit] = {}
             chunk_to_number: dict[UUID, int] = {}
-            searches_used = 0
+            distinct_search_keys: set[tuple[str, str]] = set()
+            tool_calls_used = 0
+            nudges_used = 0
             total_prompt_tokens = 0
             total_completion_tokens = 0
             total_calls = 0
             last_model = "unknown"
             final_text_parts: list[str] = []
+            search_service = SearchService()
 
-            # Up to MAX_SEARCH_CALLS_PER_ANSWER tool rounds + 1 forced final answer without tools.
-            for _step_idx in range(MAX_SEARCH_CALLS_PER_ANSWER + 1):
+            # Up to MAX_TOOL_CALLS_PER_ANSWER tool rounds + 1 forced final answer without tools.
+            max_loop_iters = MAX_TOOL_CALLS_PER_ANSWER + MAX_PREMATURE_REFUSAL_NUDGES + 1
+            for _step_idx in range(max_loop_iters):
                 if await is_disconnected():
                     raise asyncio.CancelledError
 
-                allow_tools = searches_used < MAX_SEARCH_CALLS_PER_ANSWER
-                tools_param = [SEARCH_DOCUMENTS_TOOL] if allow_tools else None
+                allow_tools = tool_calls_used < MAX_TOOL_CALLS_PER_ANSWER
+                tools_param = CHAT_TOOLS if allow_tools else None
+
+                # Buffer deltas ONLY when a premature "not found" could occur before 3 distinct
+                # searches while user has files; stream live immediately in all other cases.
+                should_guard_premature = (
+                    allow_tools
+                    and ready_files_count > 0
+                    and len(found_by_number) == 0
+                    and len(distinct_search_keys) < MIN_SEARCHES_BEFORE_NOT_FOUND
+                    and nudges_used < MAX_PREMATURE_REFUSAL_NUDGES
+                )
 
                 turn_text_parts: list[str] = []
                 turn_tool_calls: list[LLMToolCall] = []
@@ -803,7 +1282,8 @@ class ChatService:
 
                     if isinstance(event, LLMTextDelta):
                         turn_text_parts.append(event.text)
-                        yield format_sse_event("delta", {"text": event.text})
+                        if not should_guard_premature:
+                            yield format_sse_event("delta", {"text": event.text})
                     elif isinstance(event, LLMToolCall):
                         turn_tool_calls.append(event)
                     elif isinstance(event, LLMUsageEvent):
@@ -814,11 +1294,40 @@ class ChatService:
                         last_model = event.model
 
                 if not turn_tool_calls or not allow_tools:
+                    turn_text = "".join(turn_text_parts)
+                    if should_guard_premature and _looks_like_not_found(turn_text):
+                        nudges_used += 1
+                        remaining_needed = MIN_SEARCHES_BEFORE_NOT_FOUND - len(distinct_search_keys)
+                        llm_messages.append({"role": "assistant", "content": turn_text})
+                        if resolve_lang(lang) == "en":
+                            nudge_msg = (
+                                f"[Search reminder] Only {len(distinct_search_keys)} of the "
+                                f"minimum {MIN_SEARCHES_BEFORE_NOT_FOUND} distinct searches have "
+                                f"been performed ({remaining_needed} more required). Before saying "
+                                "the data is not in the files, inspect file structure "
+                                "(get_file_structure), try synonyms/translations (RU/TJ/EN), "
+                                "or filter tables with query_table."
+                            )
+                        else:
+                            nudge_msg = (
+                                f"[Напоминание о поиске] Выполнено только "
+                                f"{len(distinct_search_keys)} из минимум "
+                                f"{MIN_SEARCHES_BEFORE_NOT_FOUND} разных поисков (нужно ещё "
+                                f"{remaining_needed}). Прежде чем отвечать, что данных нет, "
+                                "проверь структуру файлов (get_file_structure), попробуй "
+                                "синонимы/переводы (RU/TJ/EN) или фильтр query_table по таблицам."
+                            )
+                        llm_messages.append({"role": "user", "content": nudge_msg})
+                        continue
+
+                    if should_guard_premature:
+                        for piece in turn_text_parts:
+                            yield format_sse_event("delta", {"text": piece})
                     final_text_parts = turn_text_parts
                     break
 
                 # Append assistant tool_calls message for OpenAI-compatible conversation history.
-                executed_calls = turn_tool_calls[: MAX_SEARCH_CALLS_PER_ANSWER - searches_used]
+                executed_calls = turn_tool_calls[: MAX_TOOL_CALLS_PER_ANSWER - tool_calls_used]
                 llm_messages.append(
                     {
                         "role": "assistant",
@@ -842,11 +1351,19 @@ class ChatService:
                     if await is_disconnected():
                         raise asyncio.CancelledError
 
-                    if tc.name != "search_documents":
-                        tool_result = "Unsupported tool. Use search_documents."
-                    else:
-                        searches_used += 1
+                    tool_calls_used += 1
+                    distinct_search_keys.add(_tool_signature(tc))
+
+                    if tc.name == "search_documents":
                         query = _extract_search_query(tc)
+                        file_filter = _extract_str_arg(tc, "file")
+                        req_limit = _extract_int_arg(
+                            tc,
+                            "limit",
+                            SEARCH_RESULTS_PER_CALL,
+                            lo=1,
+                            hi=MAX_SEARCH_RESULTS_PER_CALL,
+                        )
                         if query:
                             yield format_sse_event(
                                 "status",
@@ -857,26 +1374,118 @@ class ChatService:
                                 },
                             )
                             async with session_factory() as search_session:
-                                hits = await search_chunks(
+                                target_file_ids: list[UUID] | None = None
+                                if file_filter:
+                                    resolved_files = await search_service.resolve_file_ids(
+                                        search_session,
+                                        user_id,
+                                        file_filter,
+                                    )
+                                    if resolved_files:
+                                        target_file_ids = [f.id for f in resolved_files]
+                                search_res = await search_chunks_detailed(
                                     search_session,
                                     user_id,
                                     query,
-                                    limit=SEARCH_RESULTS_PER_CALL,
+                                    limit=req_limit,
+                                    file_ids=target_file_ids,
                                     lang=lang,
                                 )
-                            tool_result = _format_tool_hits(
-                                hits,
+                            tool_result = _format_search_result(
+                                search_res,
                                 found_by_number,
                                 chunk_to_number,
                                 lang=lang,
                             )
                         else:
-                            tool_result = _format_tool_hits(
-                                [],
+                            tool_result = _format_search_result(
+                                SearchResult(),
                                 found_by_number,
                                 chunk_to_number,
                                 lang=lang,
                             )
+
+                    elif tc.name == "get_file_structure":
+                        file_target = _extract_str_arg(tc, "file")
+                        status_text = (
+                            t("chat.status.inspecting_file", lang).format(file=file_target)
+                            if file_target
+                            else t("chat.status.inspecting_structure", lang)
+                        )
+                        yield format_sse_event(
+                            "status",
+                            {
+                                "status": "searching",
+                                "query": file_target or "structure",
+                                "text": status_text,
+                            },
+                        )
+                        async with session_factory() as struct_session:
+                            struct_resp = await get_file_structure(
+                                struct_session,
+                                user_id,
+                                file_query=file_target or None,
+                            )
+                        tool_result = _format_structure_result(
+                            struct_resp,
+                            lang=lang,
+                            detailed=bool(file_target),
+                        )
+
+                    elif tc.name == "query_table":
+                        file_target = _extract_str_arg(tc, "file")
+                        sheet_target = _extract_str_arg(tc, "sheet") or None
+                        filters = _parse_table_filters(tc.arguments.get("filters"))
+                        raw_match = _extract_str_arg(tc, "match").lower()
+                        match_mode: Literal["all", "any"] = "any" if raw_match == "any" else "all"
+                        req_limit = _extract_int_arg(
+                            tc,
+                            "limit",
+                            DEFAULT_TABLE_QUERY_LIMIT,
+                            lo=1,
+                            hi=MAX_TABLE_QUERY_LIMIT,
+                        )
+                        req_offset = _extract_int_arg(tc, "offset", 0, lo=0, hi=100_000)
+
+                        yield format_sse_event(
+                            "status",
+                            {
+                                "status": "searching",
+                                "query": file_target or "table",
+                                "text": t("chat.status.filtering_table", lang).format(
+                                    file=file_target or "…"
+                                ),
+                            },
+                        )
+                        if not file_target:
+                            tool_result = (
+                                "Ошибка: укажите параметр file (название файла). "
+                                "Сначала вызовите get_file_structure, чтобы увидеть список файлов."
+                            )
+                        else:
+                            async with session_factory() as tbl_session:
+                                tbl_res = await query_table(
+                                    tbl_session,
+                                    user_id,
+                                    file_query=file_target,
+                                    sheet=sheet_target,
+                                    filters=filters,
+                                    match=match_mode,
+                                    limit=req_limit,
+                                    offset=req_offset,
+                                    lang=lang,
+                                )
+                            tool_result = _format_table_query_result(
+                                tbl_res,
+                                found_by_number,
+                                chunk_to_number,
+                                lang=lang,
+                            )
+                    else:
+                        tool_result = (
+                            "Unsupported tool. Use search_documents, "
+                            "get_file_structure, or query_table."
+                        )
 
                     llm_messages.append(
                         {

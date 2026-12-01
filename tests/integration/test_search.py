@@ -1,27 +1,50 @@
 import asyncio
 import io
 from collections import Counter
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import openpyxl
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.files import get_file_processor
 from app.core.cookies import CSRF_COOKIE_NAME
 from app.core.csrf import CSRF_HEADER_NAME
-from app.db.models import Chunk, Collection, File, Profile
+from app.core.text_norm import normalize_search_text
+from app.db.models import (
+    Chat,
+    Chunk,
+    Collection,
+    File,
+    FileContent,
+    Message,
+    MessageCitation,
+    Profile,
+)
 from app.db.session import set_rls_user
 from app.integrations.auth.fake import FakeAuthProvider
+from app.schemas.search import TableFilter
 from app.services.files import (
     MAX_FILES_PER_USER,
     AsyncFileProcessor,
     FileProcessingJob,
 )
-from app.services.search import format_hit_label, search_chunks, search_files_by_title
+from app.services.reprocess import ReprocessService
+from app.services.search import (
+    format_hit_label,
+    get_file_structure,
+    query_table,
+    search_chunks,
+    search_chunks_detailed,
+    search_files_by_title,
+)
 from tests.fixtures.make_files import build_minimal_pdf
+
+FILES_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "files"
 
 
 async def _seed_user_with_collection(
@@ -639,3 +662,326 @@ async def test_title_search_typo_case_substring_escaping_and_api_endpoint(
         assert [item["title"] for item in payload_b["items"]] == ["Договор чужого пользователя.pdf"]
         assert payload_b["used"] == 1
         assert payload_b["limit"] == MAX_FILES_PER_USER
+
+
+async def test_smart_search_unpaid_student_2000_rows_typos_tajik_and_mixed_ru_en(
+    test_app: FastAPI,
+) -> None:
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    processor: AsyncFileProcessor = test_app.state.file_processor
+    session_factory: async_sessionmaker[AsyncSession] = test_app.state.session_factory
+
+    fixture_uploads = [
+        ("Студенты_2000.xlsx", "sample_students_2000.xlsx", "application/octet-stream"),
+        ("Ведомость_шапки.xlsx", "sample_merged_headers.xlsx", "application/octet-stream"),
+        ("Карточки_трансп.xlsx", "sample_transposed.xlsx", "application/octet-stream"),
+        ("Низомнома_точики.txt", "sample_tajik.txt", "text/plain"),
+        ("Agreement_RU_EN.docx", "sample_mixed_ru_en.docx", "application/octet-stream"),
+    ]
+
+    uploaded_ids: dict[str, UUID] = {}
+    async with test_app.router.lifespan_context(test_app):
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            user_id, csrf_headers = await _login_user(client, fake_auth, "smart@example.com")
+            for upload_name, fixture_name, content_type in fixture_uploads:
+                resp = await client.post(
+                    "/api/files",
+                    headers=csrf_headers,
+                    files={
+                        "file": (upload_name, (FILES_DIR / fixture_name).read_bytes(), content_type)
+                    },
+                )
+                assert resp.status_code == 202
+                uploaded_ids[fixture_name] = UUID(resp.json()["id"])
+
+            async with asyncio.timeout(30.0):
+                await processor.wait_idle()
+
+    async with session_factory() as session, session.begin():
+        # 0. Verify SQL normalize_search_text matches Python normalize_search_text
+        sample_str = "Донишҷӯи Қарздор — Ҳуҷҷати Ғайри Расмӣ, Ёжик и Йод, Café"
+        sql_norm = (
+            await session.execute(
+                text("SELECT app.normalize_search_text(:s)"),
+                {"s": sample_str},
+            )
+        ).scalar_one()
+        assert sql_norm == normalize_search_text(sample_str)
+
+        # 1. File structure tool exposes sheets, columns, 2000 rows, and value hints
+        struct = await get_file_structure(session, user_id, file_query="Студенты_2000")
+        assert struct.shown_files == 1
+        st_file = struct.files[0]
+        assert st_file.tables[0].row_count == 2000
+        assert "Статус оплаты" in st_file.tables[0].columns
+        assert "Статус оплаты" in st_file.tables[0].column_hints
+
+        # 2. Table query finds ALL 5 unpaid students deep inside 2000 rows with exact count & chunks
+        unpaid_res = await query_table(
+            session,
+            user_id,
+            file_query="Студенты_2000",
+            filters=[TableFilter(column="Статус оплаты", op="neq", value="Оплачено")],
+            limit=25,
+        )
+        assert unpaid_res.error is None
+        assert unpaid_res.total_rows_in_table == 2000
+        assert unpaid_res.total_matched == 5
+        assert unpaid_res.shown == 5
+        unpaid_names = {r.values["ФИО"] for r in unpaid_res.rows}
+        assert unpaid_names == {
+            "Шарипов Рустам Каримович",
+            "Гулова Тахмина Саидовна",
+            "Одинаев Фирдавс Бобоевич",
+            "Сафарова Манижа Азизовна",
+            "Бобоев Джамшед Носирович",
+        }
+        assert all(r.chunk_id is not None for r in unpaid_res.rows)
+
+        # Filter specifically for empty payment status and for Tajik normalized 'карздор'
+        empty_res = await query_table(
+            session,
+            user_id,
+            file_query="Студенты_2000",
+            filters=[TableFilter(column="Статус оплаты", op="is_empty")],
+        )
+        assert empty_res.total_matched == 1
+        assert empty_res.rows[0].values["ФИО"] == "Гулова Тахмина Саидовна"
+
+        tj_debt_res = await query_table(
+            session,
+            user_id,
+            file_query="Студенты_2000",
+            filters=[TableFilter(column="Статус", op="contains", value="карздор")],
+        )
+        assert tj_debt_res.total_matched == 1
+        assert tj_debt_res.rows[0].values["ФИО"] == "Сафарова Манижа Азизовна"
+
+        # 3. Query multi-level merged header table and transposed table
+        merged_res = await query_table(
+            session,
+            user_id,
+            file_query="Ведомость_шапки",
+            filters=[TableFilter(column="2 семестр / Статус", op="contains", value="не оплачено")],
+        )
+        assert merged_res.total_matched == 1
+        assert merged_res.rows[0].values["ФИО"] == "Каримова Нигора"
+        assert merged_res.rows[0].values["Группа"] == "ИС-21"
+
+        transp_res = await query_table(
+            session,
+            user_id,
+            file_query="Карточки_трансп",
+            filters=[TableFilter(column="Оплата", op="contains", value="не оплачено")],
+        )
+        assert transp_res.total_matched == 1
+        assert transp_res.rows[0].values["ФИО"] == "Юсупова Зарина"
+
+        # 4. Hybrid search with typos (pg_trgm — standalone typo and multi-word typo)
+        single_typo = await search_chunks_detailed(session, user_id, "Шарипав")
+        assert single_typo.shown >= 1
+        assert any("Шарипов Рустам Каримович" in h.content for h in single_typo.hits)
+
+        typo_hits = await search_chunks_detailed(session, user_id, "Шарипав Рустам")
+        assert typo_hits.shown >= 1
+        assert any("Шарипов Рустам Каримович" in h.content for h in typo_hits.hits)
+
+        typo_term = await search_chunks_detailed(session, user_id, "предоплта сомони")
+        assert typo_term.shown >= 1
+        assert any(h.file_id == uploaded_ids["sample_mixed_ru_en.docx"] for h in typo_term.hits)
+
+        # 5. Tajik text search using Russian base letters (и, у, х, ч, к, г) instead of ӣ ӯ ҳ ҷ қ ғ
+        for tj_query in (
+            "донишчу карздор",
+            "хуччат гайринакди",
+            "чадвали дарси маълумоти иловаги",
+            "№77/ТҶ",
+        ):
+            tj_res = await search_chunks_detailed(session, user_id, tj_query)
+            assert tj_res.shown >= 1, f"Expected Tajik match for {tj_query!r}"
+            assert any(h.file_id == uploaded_ids["sample_tajik.txt"] for h in tj_res.hits)
+
+        # 6. Mixed RU/EN search + exact invoice/date + embedded DOCX table query
+        for mixed_q in ("INV-9021", "overdue invoices", "№45/2026"):
+            m_res = await search_chunks_detailed(session, user_id, mixed_q)
+            assert m_res.shown >= 1, f"Expected RU/EN match for {mixed_q!r}"
+            assert m_res.hits[0].file_id == uploaded_ids["sample_mixed_ru_en.docx"]
+
+        date_res = await search_chunks_detailed(session, user_id, "15.04.2026")
+        assert date_res.shown >= 1
+        assert any(h.file_id == uploaded_ids["sample_mixed_ru_en.docx"] for h in date_res.hits)
+
+        docx_tbl_res = await query_table(
+            session,
+            user_id,
+            file_query="Agreement_RU_EN",
+            filters=[TableFilter(column="Status", op="eq", value="Unpaid")],
+        )
+        assert docx_tbl_res.total_matched == 1
+        assert docx_tbl_res.rows[0].values["Invoice"] == "INV-9022"
+
+
+async def test_reprocess_existing_files_remaps_citations_and_viewer_handles_stale_chunk(
+    test_app: FastAPI,
+) -> None:
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    session_factory: async_sessionmaker[AsyncSession] = test_app.state.session_factory
+
+    async with test_app.router.lifespan_context(test_app):
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            user_id, _ = await _login_user(client, fake_auth, "reprocess@example.com")
+
+            # Lookup user's default collection and seed a legacy tabular file (old Markdown chunks)
+            from app.repositories.collections import CollectionRepository
+
+            async with session_factory() as session, session.begin():
+                await set_rls_user(session, user_id)
+                default_col = await CollectionRepository().get_default(session, user_id)
+                assert default_col is not None
+
+                legacy_md = (
+                    "## Лист: Должники\n\n"
+                    "| ФИО | Оплата |  |\n"
+                    "| --- | --- | --- |\n"
+                    "|  | Сумма | Статус |\n"
+                    "| Алиев Ф. | 5000 | Оплачено |\n"
+                    "| Каримова Н. | 0 | Не оплачено |"
+                )
+                file_id = uuid4()
+                old_chunk_id = uuid4()
+                chat_id = uuid4()
+                msg_id = uuid4()
+                cit_id = uuid4()
+
+                session.add(
+                    File(
+                        id=file_id,
+                        user_id=user_id,
+                        collection_id=default_col.id,
+                        title="Старый_реестр.xlsx",
+                        format="xlsx",
+                        size_bytes=1024,
+                        status="ready",
+                    )
+                )
+                await session.flush()
+                session.add(
+                    FileContent(
+                        file_id=file_id,
+                        user_id=user_id,
+                        markdown=legacy_md,
+                        outline=[{"level": 2, "title": "Лист: Должники", "char_start": 0}],
+                        structure={},
+                    )
+                )
+                session.add(
+                    Chunk(
+                        id=old_chunk_id,
+                        user_id=user_id,
+                        file_id=file_id,
+                        position=0,
+                        content=legacy_md,
+                        locator={
+                            "kind": "sheet",
+                            "sheet": "Должники",
+                            "range": "A1:C4",
+                            "char_start": 0,
+                            "char_end": len(legacy_md),
+                        },
+                    )
+                )
+                session.add(Chat(id=chat_id, user_id=user_id, title="Старый чат"))
+                await session.flush()
+                session.add(
+                    Message(
+                        id=msg_id,
+                        chat_id=chat_id,
+                        user_id=user_id,
+                        role="assistant",
+                        content="Каримова не оплатила [1].",
+                    )
+                )
+                await session.flush()
+                session.add(
+                    MessageCitation(
+                        id=cit_id,
+                        message_id=msg_id,
+                        user_id=user_id,
+                        chunk_id=old_chunk_id,
+                        label="Старый_реестр.xlsx, лист Должники, A1:C4",
+                        position=1,
+                    )
+                )
+
+            service = ReprocessService()
+
+            # Dry-run leaves DB untouched
+            dry_summary = await service.reprocess_many(
+                session_factory,
+                user_id=user_id,
+                file_id=file_id,
+                dry_run=True,
+            )
+            assert dry_summary.processed == 1
+            assert dry_summary.rechunked_files == 1
+            assert dry_summary.dry_run is True
+
+            # Real reprocess repairs multi-row headers, upgrades chunks, and remaps citation!
+            real_summary = await service.reprocess_many(
+                session_factory,
+                user_id=user_id,
+                file_id=file_id,
+                dry_run=False,
+            )
+            assert real_summary.processed == 1
+            assert real_summary.rechunked_files == 1
+            assert real_summary.citations_remapped == 1
+
+            async with session_factory() as session, session.begin():
+                await set_rls_user(session, user_id)
+                fc = (
+                    await session.execute(select(FileContent).where(FileContent.file_id == file_id))
+                ).scalar_one()
+                assert fc.structure["kind"] == "tabular"
+                assert fc.structure["tables"][0]["columns"] == [
+                    "ФИО",
+                    "Оплата / Сумма",
+                    "Оплата / Статус",
+                ]
+                new_chunks = (
+                    (await session.execute(select(Chunk).where(Chunk.file_id == file_id)))
+                    .scalars()
+                    .all()
+                )
+                assert len(new_chunks) == 1
+                assert new_chunks[0].id != old_chunk_id
+                assert "Оплата / Статус: Не оплачено" in new_chunks[0].content
+
+                cit = (
+                    await session.execute(
+                        select(MessageCitation).where(MessageCitation.id == cit_id)
+                    )
+                ).scalar_one()
+                assert cit.chunk_id == new_chunks[0].id
+
+            # Saved chat API returns citation as available (unavailable=False) with valid chunk_id
+            chat_resp = await client.get(f"/api/chats/{chat_id}")
+            assert chat_resp.status_code == 200
+            cit_json = chat_resp.json()["messages"][0]["citations"][0]
+            assert cit_json["unavailable"] is False
+            assert cit_json["file_id"] == str(file_id)
+            assert cit_json["chunk_id"] == str(new_chunks[0].id)
+
+            # Viewer with stale old_chunk_id + sheet/row fallback still opens cleanly (200)
+            stale_viewer = await client.get(
+                f"/files/{file_id}",
+                params={"chunk": str(old_chunk_id), "sheet": "Должники", "row": "3"},
+            )
+            assert stale_viewer.status_code == 200
+            assert "Каримова Н." in stale_viewer.text
+
+            # Viewer with stale old_chunk_id alone (no sheet/row) also opens cleanly (200)
+            stale_plain = await client.get(f"/files/{file_id}", params={"chunk": str(old_chunk_id)})
+            assert stale_plain.status_code == 200

@@ -181,7 +181,7 @@ async def test_chat_search_sse_order_citations_usage_and_unavailable_after_file_
             assert cit_after["unavailable"] is True
 
 
-async def test_chat_max_3_tool_calls_and_max_6_history_messages(
+async def test_chat_max_6_tool_calls_and_max_6_history_messages(
     test_app: FastAPI,
 ) -> None:
     fake_auth: FakeAuthProvider = test_app.state.auth_provider
@@ -192,18 +192,27 @@ async def test_chat_max_3_tool_calls_and_max_6_history_messages(
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             _, csrf_headers = await _login_user(client, fake_auth, "chat_limits@example.com")
 
-            # 1. Model attempts 4 tool calls -> capped at 3 searches, 4th call has tools=None
+            # 1. Model attempts 7 tool calls -> capped at 6 steps, 7th call has tools=None
             fake_llm.reset()
             fake_llm.set_steps(
                 [
+                    FakeLLMStep(tool_calls=(LLMToolCall("t1", "get_file_structure", {}),)),
                     FakeLLMStep(
-                        tool_calls=(LLMToolCall("t1", "search_documents", {"query": "поиск один"}),)
+                        tool_calls=(LLMToolCall("t2", "search_documents", {"query": "поиск один"}),)
                     ),
                     FakeLLMStep(
-                        tool_calls=(LLMToolCall("t2", "search_documents", {"query": "поиск два"}),)
+                        tool_calls=(LLMToolCall("t3", "search_documents", {"query": "поиск два"}),)
                     ),
                     FakeLLMStep(
-                        tool_calls=(LLMToolCall("t3", "search_documents", {"query": "поиск три"}),)
+                        tool_calls=(LLMToolCall("t4", "search_documents", {"query": "поиск три"}),)
+                    ),
+                    FakeLLMStep(
+                        tool_calls=(
+                            LLMToolCall("t5", "search_documents", {"query": "поиск четыре"}),
+                        )
+                    ),
+                    FakeLLMStep(
+                        tool_calls=(LLMToolCall("t6", "search_documents", {"query": "поиск пять"}),)
                     ),
                     FakeLLMStep(
                         text_chunks=("В ваших файлах этого нет.",),
@@ -218,11 +227,11 @@ async def test_chat_max_3_tool_calls_and_max_6_history_messages(
             assert r1.status_code == 200
             evs = _parse_sse(r1.text)
             statuses = [p for n, p in evs if n == "status"]
-            assert len(statuses) == 3
-            assert len(fake_llm.recorded_calls) == 4
+            assert len(statuses) == 6
+            assert len(fake_llm.recorded_calls) == 7
             assert fake_llm.recorded_calls[0].tools is not None
-            assert fake_llm.recorded_calls[2].tools is not None
-            assert fake_llm.recorded_calls[3].tools is None
+            assert fake_llm.recorded_calls[5].tools is not None
+            assert fake_llm.recorded_calls[6].tools is None
 
             chat_id = evs[0][1]["chat_id"]
 
@@ -738,3 +747,179 @@ async def test_sse_delta_events_stream_before_answer_completes(
         assert received_first_delta_before_gate is True
         assert saw_second_delta is True
         assert saw_done is True
+
+
+async def test_chat_finds_unpaid_students_via_structure_and_query_table_with_citations(
+    test_app: FastAPI,
+) -> None:
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    fake_llm: FakeLLMProvider = test_app.state.llm_provider
+    processor: AsyncFileProcessor = test_app.state.file_processor
+
+    async with test_app.router.lifespan_context(test_app):
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            _, csrf_headers = await _login_user(client, fake_auth, "unpaid_chat@example.com")
+
+            up = await client.post(
+                "/api/files",
+                headers=csrf_headers,
+                files={
+                    "file": (
+                        "Студенты_оплата.xlsx",
+                        (FILES_DIR / "sample_students_2000.xlsx").read_bytes(),
+                        "application/octet-stream",
+                    )
+                },
+            )
+            assert up.status_code == 202
+            file_id = up.json()["id"]
+            async with asyncio.timeout(30.0):
+                await processor.wait_idle()
+
+            fake_llm.reset()
+            fake_llm.set_steps(
+                [
+                    FakeLLMStep(tool_calls=(LLMToolCall("s1", "get_file_structure", {}),)),
+                    FakeLLMStep(
+                        tool_calls=(
+                            LLMToolCall(
+                                "t2",
+                                "query_table",
+                                {
+                                    "file": "Студенты_оплата.xlsx",
+                                    "filters": [
+                                        {
+                                            "column": "Статус оплаты",
+                                            "op": "neq",
+                                            "value": "Оплачено",
+                                        }
+                                    ],
+                                },
+                            ),
+                        )
+                    ),
+                    FakeLLMStep(
+                        text_chunks=(
+                            "Найдено 5 студентов без оплаты:\n\n"
+                            "| ФИО | Группа | Статус | Источник |\n"
+                            "| --- | --- | --- | --- |\n"
+                            "| Шарипов Рустам Каримович | ИС-24 | Не оплачено | [1] |\n"
+                            "| Гулова Тахмина Саидовна | ЭК-19 | — | [2] |\n"
+                            "| Одинаев Фирдавс Бобоевич | ПИ-11 | нет | [3] |\n"
+                            "| Сафарова Манижа Азизовна | ЮР-08 | Қарздор | [4] |\n"
+                            "| Бобоев Джамшед Носирович | ФК-03 | Не оплачен | [5] |",
+                        )
+                    ),
+                ]
+            )
+
+            resp = await client.post(
+                "/api/chats/messages",
+                headers=csrf_headers,
+                json={"chat_id": None, "text": "Кто из студентов не оплатил договор?"},
+            )
+            assert resp.status_code == 200
+            events = _parse_sse(resp.text)
+            done = [p for n, p in events if n == "done"][0]
+
+            # Verify tool outputs received by the LLM included structure + exact count 5 of 2000
+            struct_tool_msg = fake_llm.recorded_calls[1].messages[-1]["content"]
+            assert "Студенты_оплата.xlsx" in struct_tool_msg
+            assert "строк=2000" in struct_tool_msg
+
+            table_tool_msg = fake_llm.recorded_calls[2].messages[-1]["content"]
+            assert "Всего строк в таблице: 2000 | Найдено: 5, показано: 5" in table_tool_msg
+            assert "Шарипов Рустам Каримович" in table_tool_msg
+            assert "Бобоев Джамшед Носирович" in table_tool_msg
+
+            # Verify 5 real clickable citations and rendered Markdown table in HTML
+            assert len(done["citations"]) == 5
+            assert all(c["file_id"] == file_id and not c["unavailable"] for c in done["citations"])
+            assert "<table>" in done["html"]
+            assert 'data-citation-pos="1"' in done["html"]
+            assert 'data-citation-pos="5"' in done["html"]
+
+            # Opening the first citation opens the viewer cleanly with highlight
+            first_cid = done["citations"][0]["chunk_id"]
+            viewer_resp = await client.get(f"/files/{file_id}", params={"chunk": first_cid})
+            assert viewer_resp.status_code == 200
+            assert "Шарипов Рустам Каримович" in viewer_resp.text
+
+
+async def test_chat_no_results_prevents_premature_not_found_after_single_search(
+    test_app: FastAPI,
+) -> None:
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    fake_llm: FakeLLMProvider = test_app.state.llm_provider
+    processor: AsyncFileProcessor = test_app.state.file_processor
+
+    async with test_app.router.lifespan_context(test_app):
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            _, csrf_headers = await _login_user(client, fake_auth, "no_premature@example.com")
+
+            up = await client.post(
+                "/api/files",
+                headers=csrf_headers,
+                files={
+                    "file": (
+                        "Низомнома.txt",
+                        (FILES_DIR / "sample_tajik.txt").read_bytes(),
+                        "text/plain",
+                    )
+                },
+            )
+            assert up.status_code == 202
+            async with asyncio.timeout(15.0):
+                await processor.wait_idle()
+
+            # Model tries to give up after ONLY 1 search -> server intercepts and nudges it
+            # to run at least 3 distinct searches before giving an honest summary.
+            fake_llm.reset()
+            fake_llm.set_steps(
+                [
+                    FakeLLMStep(
+                        tool_calls=(
+                            LLMToolCall("s1", "search_documents", {"query": "квантовый реактор"}),
+                        )
+                    ),
+                    FakeLLMStep(
+                        text_chunks=("В ваших файлах этого нет.",),
+                    ),
+                    FakeLLMStep(
+                        tool_calls=(
+                            LLMToolCall("s2", "get_file_structure", {}),
+                            LLMToolCall("s3", "search_documents", {"query": "реактор атомный"}),
+                        )
+                    ),
+                    FakeLLMStep(
+                        text_chunks=(
+                            "В ваших файлах этого нет. Я проверил структуру файла «Низомнома.txt» "
+                            "и искал по запросам «квантовый реактор» и «реактор атомный». "
+                            "Уточните, пожалуйста, в каком документе искать.",
+                        )
+                    ),
+                ]
+            )
+
+            resp = await client.post(
+                "/api/chats/messages",
+                headers=csrf_headers,
+                json={"chat_id": None, "text": "Где инструкция к квантовому реактору?"},
+            )
+            assert resp.status_code == 200
+            events = _parse_sse(resp.text)
+
+            # Must have executed 3 distinct tool calls (NOT stopped after 1!)
+            status_events = [p for n, p in events if n == "status"]
+            assert len(status_events) == 3
+            assert len(fake_llm.recorded_calls) == 4
+
+            # Premature short refusal was NOT streamed as a duplicate delta before final answer
+            streamed_text = "".join(p["text"] for n, p in events if n == "delta")
+            assert streamed_text.count("В ваших файлах этого нет.") == 1
+
+            done = [p for n, p in events if n == "done"][0]
+            assert "Низомнома.txt" in done["content"]
+            assert "квантовый реактор" in done["content"]

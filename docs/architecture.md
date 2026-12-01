@@ -20,8 +20,8 @@
 - `profiles`: id из Supabase Auth, имя, фамилия, профессия, email, язык, тема
 - `collections`: user_id, name, is_default
 - `files`: user_id, collection_id, title, format, size_bytes, status, error_message, last_opened_at
-- `file_contents`: file_id, markdown, outline
-- `chunks`: user_id, file_id, content, locator (jsonb), tsv
+- `file_contents`: file_id, markdown, outline, structure (jsonb: листы, столбцы, число строк, примеры и частые значения, оглавление)
+- `chunks`: user_id, file_id, content, normalized_content (generated + GIN pg_trgm), locator (jsonb), tsv (generated + GIN)
 - `chats`, `messages`, `message_citations` (chunk_id обнуляется при удалении файла)
 
 Лимиты 100 файлов и 14 чатов дублируются триггерами в базе.
@@ -34,13 +34,18 @@
 Supabase Auth хранит пароли и шлёт письма. Наш сервер вызывает его API через httpx,
 токены хранит в cookie HttpOnly, проверяет их PyJWT. Профиль и «Личное» создаются при первом входе.
 
+## Разбор таблиц и переобработка
+- При загрузке XLSX/XLS/CSV (`app/services/ingestion/tables.py`) раскрываются объединённые ячейки, отделяются верхние баннеры, 2–3-строчные шапки склеиваются в «Родитель / Столбец», а транспонированные таблицы приводятся к строкам-записям.
+- В `file_contents.markdown` сохраняется нормализованная таблица для просмотра и подсветки; в `chunks.content` таблицы режутся группами по 20–50 строк с шапкой, где каждая строка хранится как самодостаточная запись (`Строка N | Лист: …; Столбец: значение …`).
+- Для ранее загруженных файлов без оригиналов предусмотрена переобработка из сохранённого Markdown (`python -m app.services.reprocess`) с перепривязкой сохранённых ссылок чата.
+
 ## Поиск
-- Для чата: `tsv` из словарей `russian`, `english`, `simple`, запрос `websearch_to_tsquery`, сортировка `ts_rank_cd`.
-- По названию: pg_trgm.
+- Многоязычная нормализация (`app.normalize_search_text` с `unaccent`, нижним регистром, `ё → е` и таджикскими заменами `ӣ ӯ ҳ ҷ қ ғ → и у х ч к г`): `tsv` сочетает `russian`, `english` и `simple` по нормализованному тексту, а `normalized_content` индексируется `pg_trgm` (GIN).
+- Гибридный поиск объединяет через Reciprocal Rank Fusion (RRF) полнотекстовый поиск, `pg_trgm` (`word_similarity` для опечаток, частей слов и падежей) и точное совпадение чисел, дат и номеров договоров, с автоослаблением (`OR`, мягкие триграммы, префиксы) при пустом ответе и подсчётом «найдено N, показано M».
+- По названию файлов: нормализованный `ILIKE` + `pg_trgm`.
 
 ## Чат
-Агент с одним инструментом `search_documents`, до 3 вызовов, ответ потоком SSE,
-ссылки только на фрагменты из результатов поиска.
+Агент с тремя инструментами — `search_documents`, `get_file_structure` (листы, столбцы, число строк, примеры и частые значения) и `query_table` (фильтрация и подсчёт строк по столбцам и значениям с привязкой к `chunk_id`) — до 6 шагов инструментов за ответ и минимумом 3 разных поисков до отказа; ответ потоком SSE, ссылки проверяет сервер.
 
 
 ## Защита

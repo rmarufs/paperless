@@ -52,15 +52,20 @@ def _assert_table_chunk_offsets(
     doc: ParsedDocument, chunk_idx: int, content: str, loc: dict[str, Any]
 ) -> None:
     snippet = doc.markdown[loc["char_start"] : loc["char_end"]]
+    assert snippet
     if chunk_idx == 0:
-        assert snippet == content
+        assert "| --- |" in snippet
     else:
-        assert content.endswith(snippet)
         assert snippet.startswith("| ")
-        # Repeated header prefix comes right before "\n" + snippet.
-        prefix = content[: len(content) - len(snippet)]
-        assert prefix.endswith("\n")
-        assert "| --- |" in prefix
+    # Chunk content uses repeated column header + self-contained row records
+    assert "Столбцы:" in content
+    record_lines = [line for line in content.splitlines() if line.startswith("Строка ")]
+    md_data_rows = [
+        line for line in snippet.splitlines() if line.startswith("| ") and "| --- |" not in line
+    ]
+    if chunk_idx == 0 and md_data_rows:
+        md_data_rows = md_data_rows[1:]  # exclude Markdown header line
+    assert len(record_lines) == len(md_data_rows)
 
 
 # --- 5.1 Errors and i18n ---
@@ -605,11 +610,12 @@ def test_chunk_xlsx_repeats_headers_and_tracks_real_cell_ranges() -> None:
 
     for idx, chunk in enumerate(chunks):
         assert chunk.position == idx
-        assert chunk.content.startswith("## Лист: Продажи\n\n| Дата | Товар | Регион | Сумма |")
-        data_lines = [line for line in chunk.content.splitlines() if line.startswith("| ")][
-            2:
-        ]  # skip header and separator
+        assert chunk.content.startswith(
+            "## Лист: Продажи\nСтолбцы: Дата | Товар | Регион | Сумма | Комментарий"
+        )
+        data_lines = [line for line in chunk.content.splitlines() if line.startswith("Строка ")]
         assert 20 <= len(data_lines) <= 50
+        assert all("Лист: Продажи;" in line and "Товар:" in line for line in data_lines)
         _assert_table_chunk_offsets(doc, idx, chunk.content, chunk.locator)
 
     assert chunks[0].locator["kind"] == "sheet"
@@ -664,7 +670,127 @@ def test_chunk_csv_repeats_header_and_tracks_rows_and_offsets() -> None:
     assert chunks[1].locator["row_to"] == 56
 
     for idx, chunk in enumerate(chunks):
-        assert chunk.content.startswith("| Код | Наименование | Отдел | Заметка |\n| --- |")
-        data_lines = [line for line in chunk.content.splitlines() if line.startswith("| ")][2:]
+        assert chunk.content.startswith("Столбцы: Код | Наименование | Отдел | Заметка\n\nСтрока ")
+        data_lines = [line for line in chunk.content.splitlines() if line.startswith("Строка ")]
         assert 20 <= len(data_lines) <= 50
+        assert all("Код:" in line and "Отдел:" in line for line in data_lines)
         _assert_table_chunk_offsets(doc, idx, chunk.content, chunk.locator)
+
+
+# --- Smart tables: multi-level merged headers, transposed tables, 2000 rows, multilingual ---
+
+
+def test_parse_xlsx_multilevel_merged_headers_and_vertical_data_merge() -> None:
+    doc = parse(_read_fixture("sample_merged_headers.xlsx"), "sample_merged_headers.xlsx")
+
+    assert doc.format == "xlsx"
+    assert len(doc.tables) == 1
+    tbl = doc.tables[0]
+    assert tbl.sheet_name == "Ведомость"
+    assert tbl.caption == "Ведомость оплаты студентов за 2025/2026 учебный год"
+    assert tbl.headers == (
+        "Группа",
+        "ФИО",
+        "Договор №",
+        "Оплата / 1 семестр / Сумма",
+        "Оплата / 1 семестр / Статус",
+        "Оплата / 2 семестр / Сумма",
+        "Оплата / 2 семестр / Статус",
+    )
+
+    # Vertical merge in Группа ("ИС-21" across rows 5..7) is propagated to Каримова и Рахимов.
+    rows_by_fio = {r.values[1]: r for r in tbl.data_rows}
+    assert rows_by_fio["Алиев Фарход"].values[0] == "ИС-21"
+    assert rows_by_fio["Каримова Нигора"].values[0] == "ИС-21"
+    assert rows_by_fio["Рахимов Далер"].values[0] == "ИС-21"
+    assert rows_by_fio["Каримова Нигора"].values[6] == "Не оплачено"
+    assert rows_by_fio["Собирова Мадина"].values[0] == "ЭК-102"
+
+    chunks = make_chunks(doc)
+    assert len(chunks) == 1
+    content = chunks[0].content
+    assert "Оплата / 2 семестр / Статус: Не оплачено" in content
+    assert "Лист: Ведомость; Группа: ИС-21; ФИО: Каримова Нигора" in content
+    _assert_table_chunk_offsets(doc, 0, content, chunks[0].locator)
+
+    assert doc.structure["kind"] == "tabular"
+    assert doc.structure["tables"][0]["row_count"] == 4
+    assert doc.structure["tables"][0]["header_rows"] == 3
+
+
+def test_parse_xlsx_transposed_table_converts_to_records() -> None:
+    doc = parse(_read_fixture("sample_transposed.xlsx"), "sample_transposed.xlsx")
+
+    assert doc.format == "xlsx"
+    assert len(doc.tables) == 1
+    tbl = doc.tables[0]
+    assert tbl.transposed is True
+    assert tbl.headers == ("ФИО", "Группа", "Договор №", "Дата", "Сумма", "Оплата")
+    assert len(tbl.data_rows) == 4
+
+    rows_by_fio = {r.values[0]: r for r in tbl.data_rows}
+    assert rows_by_fio["Юсупова Зарина"].values[2] == "ТР-102"
+    assert rows_by_fio["Юсупова Зарина"].values[4] == "0"
+    assert rows_by_fio["Юсупова Зарина"].values[5] == "Не оплачено"
+
+    chunks = make_chunks(doc)
+    assert len(chunks) == 1
+    assert chunks[0].locator["sheet"] == "Карточки"
+    assert chunks[0].locator["transposed"] is True
+    assert (
+        "Лист: Карточки; ФИО: Юсупова Зарина; Группа: ПИ-31; Договор №: ТР-102" in chunks[0].content
+    )
+    _assert_table_chunk_offsets(doc, 0, chunks[0].content, chunks[0].locator)
+    assert doc.structure["tables"][0]["transposed"] is True
+
+
+def test_parse_xlsx_2000_students_chunks_structure_and_value_hints() -> None:
+    doc = parse(_read_fixture("sample_students_2000.xlsx"), "sample_students_2000.xlsx")
+
+    assert doc.format == "xlsx"
+    assert doc.structure["kind"] == "tabular"
+    tbl_struct = doc.structure["tables"][0]
+    assert tbl_struct["sheet"] == "Студенты"
+    assert tbl_struct["row_count"] == 2000
+    status_hints = {h["value"]: h["count"] for h in tbl_struct["column_hints"]["Статус оплаты"]}
+    assert status_hints["Оплачено"] == 1995
+    assert status_hints["Не оплачено"] == 1
+    assert status_hints["Қарздор"] == 1
+    assert status_hints[""] == 1
+
+    chunks = make_chunks(doc)
+    assert 40 <= len(chunks) <= 100
+    for idx, ch in enumerate(chunks):
+        assert ch.content.startswith("## Лист: Студенты\nСтолбцы: № | ФИО |")
+        record_lines = [line for line in ch.content.splitlines() if line.startswith("Строка ")]
+        assert 20 <= len(record_lines) <= 50
+        _assert_table_chunk_offsets(doc, idx, ch.content, ch.locator)
+
+    # Confirm deep unpaid student row is searchable inside its self-contained chunk
+    assert any(
+        "Одинаев Фирдавс Бобоевич" in ch.content and "Статус оплаты: нет" in ch.content
+        for ch in chunks
+    )
+
+
+def test_parse_tajik_and_mixed_ru_en_fixtures_and_text_normalization() -> None:
+    from app.core.text_norm import extract_exact_tokens, normalize_search_text
+
+    tajik_doc = parse(_read_fixture("sample_tajik.txt"), "sample_tajik.txt")
+    assert "донишҷӯ" in tajik_doc.markdown
+    assert "қарздор" in tajik_doc.markdown
+
+    mixed_doc = parse(_read_fixture("sample_mixed_ru_en.docx"), "sample_mixed_ru_en.docx")
+    assert "INV-9021" in mixed_doc.markdown
+    assert "Договор №45/2026" in mixed_doc.markdown
+    assert len(mixed_doc.structure["tables"]) == 1
+    assert mixed_doc.structure["tables"][0]["columns"] == ["Invoice", "Клиент", "Дата", "Status"]
+
+    assert (
+        normalize_search_text("Донишҷӯи Қарздор — Ҳуҷҷати Ғайри Расмӣ, Ёжик и Йод, Café")
+        == "донишчуи карздор - хуччати гайри расми, ежик и йод, cafe"
+    )
+    tokens = extract_exact_tokens("Договор №45/2026 от 15.04.2026 по счёту INV-9021")
+    assert "15.04.2026" in tokens
+    assert "inv-9021" in tokens
+    assert "№45/2026" in tokens

@@ -11,7 +11,8 @@ from markdown_it import MarkdownIt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.i18n import DEFAULT_LANG, t
-from app.db.models.file import File
+from app.core.text_norm import normalize_identifier
+from app.db.models.file import Chunk, File
 from app.db.session import set_rls_user
 from app.repositories.chunks import ChunkRepository
 from app.repositories.file_contents import FileContentRepository
@@ -860,6 +861,46 @@ def _build_outline_items(
     return items
 
 
+def _find_fallback_chunk_by_location(
+    all_chunks: Sequence[Chunk],
+    *,
+    sheet: str | None = None,
+    row: int | None = None,
+) -> Chunk | None:
+    if not all_chunks or (not sheet and row is None):
+        return None
+    norm_sheet = normalize_identifier(sheet) if sheet else None
+    candidates: list[Chunk] = []
+    for ch in all_chunks:
+        loc = ch.locator if isinstance(ch.locator, dict) else {}
+        loc_sheet = str(loc.get("sheet") or "").strip()
+        if norm_sheet is not None:
+            if loc_sheet and normalize_identifier(loc_sheet) == norm_sheet:
+                candidates.append(ch)
+        else:
+            candidates.append(ch)
+    pool = candidates or (list(all_chunks) if row is not None else [])
+    if not pool:
+        return None
+    if row is None:
+        return pool[0]
+
+    best: Chunk | None = None
+    best_dist: int | None = None
+    for ch in pool:
+        loc = ch.locator if isinstance(ch.locator, dict) else {}
+        r_from = loc.get("data_row_from", loc.get("row_from"))
+        r_to = loc.get("data_row_to", loc.get("row_to"))
+        if isinstance(r_from, int) and isinstance(r_to, int):
+            if r_from <= row <= r_to:
+                return ch
+            dist = min(abs(row - r_from), abs(row - r_to))
+            if best_dist is None or dist < best_dist:
+                best_dist = dist
+                best = ch
+    return best or pool[0]
+
+
 class ViewerService:
     async def open_document(
         self,
@@ -868,6 +909,8 @@ class ViewerService:
         file_id: UUID,
         *,
         raw_chunk_ids: Sequence[str] = (),
+        fallback_sheet: str | None = None,
+        fallback_row: int | None = None,
         opened_from: Literal["files", "chat"] = "files",
         lang: str = DEFAULT_LANG,
         part_threshold: int = LONG_DOCUMENT_THRESHOLD,
@@ -893,6 +936,17 @@ class ViewerService:
             requested_uuids,
         )
 
+        # If a requested chunk UUID no longer exists (e.g. after table reprocessing),
+        # fall back gracefully to the nearest sheet/row location or open the file cleanly.
+        fallback_chunk: Chunk | None = None
+        if not db_chunks and (fallback_sheet or fallback_row is not None):
+            all_file_chunks = await _chunk_repo.list_by_file_id(session, user_id, file_id)
+            fallback_chunk = _find_fallback_chunk_by_location(
+                all_file_chunks,
+                sheet=fallback_sheet,
+                row=fallback_row,
+            )
+
         updated_file = await _file_repo.mark_opened(
             session,
             user_id,
@@ -913,6 +967,8 @@ class ViewerService:
 
         chunks_by_id = {c.id: c for c in db_chunks}
         ordered_chunks = [chunks_by_id[cid] for cid in requested_uuids if cid in chunks_by_id]
+        if not ordered_chunks and fallback_chunk is not None:
+            ordered_chunks = [fallback_chunk]
 
         highlights: list[HighlightSpan] = []
         fragments: list[ViewerFragment] = []

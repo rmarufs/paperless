@@ -405,3 +405,28 @@ class ChatRepository:
             )
             for row in result.all()
         ]
+
+    async def remap_citations_for_chunks(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        old_to_new: dict[UUID, UUID],
+    ) -> int:
+        if not old_to_new:
+            return 0
+        updated_total = 0
+        for old_id, new_id in old_to_new.items():
+            if old_id == new_id:
+                continue
+            stmt = (
+                update(MessageCitation)
+                .where(
+                    MessageCitation.user_id == user_id,
+                    MessageCitation.chunk_id == old_id,
+                )
+                .values(chunk_id=new_id)
+                .returning(MessageCitation.id)
+            )
+            res = await session.execute(stmt)
+            updated_total += len(res.all())
+        return updated_total

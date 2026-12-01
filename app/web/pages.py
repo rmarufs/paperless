@@ -250,6 +250,8 @@ async def file_viewer_page(
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     viewer_service: Annotated[ViewerService, Depends(get_viewer_service)],
     chunk: Annotated[list[str] | None, Query()] = None,
+    sheet: Annotated[str | None, Query()] = None,
+    row: Annotated[int | None, Query(ge=1)] = None,
     from_source: Annotated[str | None, Query(alias="from")] = None,
     chat_id: Annotated[str | None, Query(alias="chat")] = None,
 ) -> Response:
@@ -279,6 +281,8 @@ async def file_viewer_page(
             user.user_id,
             parsed_file_id,
             raw_chunk_ids=chunk or (),
+            fallback_sheet=sheet,
+            fallback_row=row,
             opened_from=opened_from,
             lang=lang,
         )

@@ -18,6 +18,14 @@ from docx.document import Document as DocxDocument
 from docx.table import Table as DocxTable
 from docx.text.paragraph import Paragraph as DocxParagraph
 
+from app.services.ingestion.tables import (
+    MergedRange,
+    NormalizedTable,
+    build_document_structure,
+    col_index_to_letter,
+    extract_xlsx_merged_cells,
+    normalize_table_grid,
+)
 from app.services.ingestion.types import (
     DOC_PARSE_TIMEOUT_SECONDS,
     IMAGE_MARKER,
@@ -48,12 +56,7 @@ def _count_meaningful_chars(text: str) -> int:
 
 def _col_index_to_letter(col_idx: int) -> str:
     """Convert 1-based column index to Excel column letters (1 -> A, 27 -> AA)."""
-    letters: list[str] = []
-    n = col_idx
-    while n > 0:
-        n, remainder = divmod(n - 1, 26)
-        letters.append(chr(ord("A") + remainder))
-    return "".join(reversed(letters))
+    return col_index_to_letter(col_idx)
 
 
 def _format_cell_value(value: Any) -> str:
@@ -167,66 +170,40 @@ def _normalize_plain_paragraphs(raw_text: str) -> str:
     return "\n\n".join(paragraphs)
 
 
-def _trim_table_grid(
-    indexed_rows: list[tuple[int, list[str]]],
-) -> tuple[int, int, list[tuple[int, list[str]]]] | None:
-    """Trim empty rows and empty outer columns while preserving 1-based original coordinates."""
-    non_empty_rows: list[tuple[int, list[str]]] = []
-    min_col: int | None = None
-    max_col: int | None = None
-
-    for row_num, cells in indexed_rows:
-        stripped = [cell.strip() for cell in cells]
-        non_empty_indices = [idx for idx, val in enumerate(stripped) if val != ""]
-        if not non_empty_indices:
-            continue
-        row_min = non_empty_indices[0]
-        row_max = non_empty_indices[-1]
-        min_col = row_min if min_col is None else min(min_col, row_min)
-        max_col = row_max if max_col is None else max(max_col, row_max)
-        non_empty_rows.append((row_num, stripped))
-
-    if not non_empty_rows or min_col is None or max_col is None:
-        return None
-
-    width = max_col - min_col + 1
-    trimmed: list[tuple[int, list[str]]] = []
-    for row_num, cells in non_empty_rows:
-        sliced = cells[min_col : max_col + 1]
-        if len(sliced) < width:
-            sliced.extend([""] * (width - len(sliced)))
-        trimmed.append((row_num, sliced))
-
-    return min_col + 1, max_col + 1, trimmed
-
-
-def _render_tabular_sections(
-    sections: list[tuple[str | None, int, int, list[tuple[int, list[str]]]]],
+def render_normalized_tables(
+    tables: list[NormalizedTable],
 ) -> tuple[str, tuple[TableMeta, ...], int]:
-    """Render one or more sheet/CSV tables into Markdown and exact TableMeta coordinates."""
+    """Render normalized sheet/CSV tables into Markdown and exact TableMeta coordinates."""
     md_parts: list[str] = []
     tables_meta: list[TableMeta] = []
     meaningful_chars = 0
     cursor = 0
 
-    for sec_idx, (sheet_name, col_start, col_end, rows) in enumerate(sections):
+    for sec_idx, tbl in enumerate(tables):
         if sec_idx > 0:
             md_parts.append("\n\n")
             cursor += 2
 
         section_char_start = cursor
         section_heading: str | None = None
-        if sheet_name is not None:
-            section_heading = f"## Лист: {sheet_name}"
+        if tbl.sheet_name is not None:
+            section_heading = f"## Лист: {tbl.sheet_name}"
             md_parts.append(section_heading)
             cursor += len(section_heading)
             md_parts.append("\n\n")
             cursor += 2
 
-        header_row_num, raw_header_cells = rows[0]
-        for cell in raw_header_cells:
+        if tbl.caption:
+            caption_line = f"*{tbl.caption}*"
+            meaningful_chars += _count_meaningful_chars(tbl.caption)
+            md_parts.append(caption_line)
+            cursor += len(caption_line)
+            md_parts.append("\n\n")
+            cursor += 2
+
+        for cell in tbl.headers:
             meaningful_chars += _count_meaningful_chars(cell)
-        escaped_header = [_escape_table_cell(cell) for cell in raw_header_cells]
+        escaped_header = [_escape_table_cell(cell) for cell in tbl.headers]
         header_line = _format_md_row(escaped_header)
         separator_line = _format_md_row(["---" for _ in escaped_header])
 
@@ -239,7 +216,7 @@ def _render_tabular_sections(
         header_char_end = cursor
 
         data_row_metas: list[TableRowMeta] = []
-        for row_num, raw_cells in rows[1:]:
+        for row_num, raw_cells in tbl.rows:
             for cell in raw_cells:
                 meaningful_chars += _count_meaningful_chars(cell)
             escaped_cells = [_escape_table_cell(cell) for cell in raw_cells]
@@ -251,22 +228,33 @@ def _render_tabular_sections(
             cursor += len(row_line)
             row_end = cursor
             data_row_metas.append(
-                TableRowMeta(row_num=row_num, char_start=row_start, char_end=row_end)
+                TableRowMeta(
+                    row_num=row_num,
+                    char_start=row_start,
+                    char_end=row_end,
+                    values=tuple(raw_cells),
+                )
             )
 
+        meta_kind: Literal["sheet", "csv"] = "sheet" if tbl.sheet_name is not None else "csv"
         tables_meta.append(
             TableMeta(
-                kind="sheet" if sheet_name is not None else "csv",
-                sheet_name=sheet_name,
+                kind=meta_kind,
+                sheet_name=tbl.sheet_name,
                 section_heading=section_heading,
                 header_line=header_line,
                 separator_line=separator_line,
-                col_start=col_start,
-                col_end=col_end,
-                header_row_num=header_row_num,
+                col_start=tbl.col_start,
+                col_end=tbl.col_end,
+                header_row_num=tbl.header_row_num,
                 section_char_start=section_char_start,
                 header_char_end=header_char_end,
                 data_rows=tuple(data_row_metas),
+                headers=tbl.headers,
+                caption=tbl.caption,
+                transposed=tbl.transposed,
+                orig_row_start=tbl.orig_row_start,
+                orig_row_end=tbl.orig_row_end,
             )
         )
 
@@ -578,7 +566,9 @@ def _detect_csv_delimiter(text: str) -> str:
     return ","
 
 
-def _parse_csv(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[TableMeta, ...]]:
+def _parse_csv(
+    data: bytes,
+) -> tuple[str, list[OutlineItem], int, int, tuple[TableMeta, ...], tuple[NormalizedTable, ...]]:
     decoded = _decode_text_bytes(data)
     normalized = decoded.replace("\r\n", "\n").replace("\r", "\n")
     delimiter = _detect_csv_delimiter(normalized)
@@ -591,18 +581,18 @@ def _parse_csv(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[Tab
     except csv.Error as exc:
         raise IngestionError(IngestionErrorCode.CORRUPTED, f"Failed to parse CSV: {exc}") from exc
 
-    trimmed = _trim_table_grid(indexed_rows)
-    if trimmed is None:
-        return "", [], 1, 0, ()
+    norm_table = normalize_table_grid(indexed_rows, kind="csv", sheet_name=None)
+    if norm_table is None:
+        return "", [], 1, 0, (), ()
 
-    col_start, col_end, rows = trimmed
-    markdown, tables_meta, meaningful_chars = _render_tabular_sections(
-        [(None, col_start, col_end, rows)]
-    )
-    return markdown, [], 1, meaningful_chars, tables_meta
+    markdown, tables_meta, meaningful_chars = render_normalized_tables([norm_table])
+    return markdown, [], 1, meaningful_chars, tables_meta, (norm_table,)
 
 
-def _parse_xlsx(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[TableMeta, ...]]:
+def _parse_xlsx(
+    data: bytes,
+) -> tuple[str, list[OutlineItem], int, int, tuple[TableMeta, ...], tuple[NormalizedTable, ...]]:
+    merged_by_sheet = extract_xlsx_merged_cells(data)
     try:
         workbook = openpyxl.load_workbook(
             io.BytesIO(data),
@@ -612,7 +602,7 @@ def _parse_xlsx(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[Ta
     except Exception as exc:
         raise IngestionError(IngestionErrorCode.CORRUPTED, f"Failed to open XLSX: {exc}") from exc
 
-    sections: list[tuple[str | None, int, int, list[tuple[int, list[str]]]]] = []
+    norm_tables: list[NormalizedTable] = []
     try:
         for sheet_name in workbook.sheetnames:
             worksheet = workbook[sheet_name]
@@ -621,11 +611,15 @@ def _parse_xlsx(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[Ta
                 formatted = [_format_cell_value(cell) for cell in row]
                 indexed_rows.append((row_idx, formatted))
 
-            trimmed = _trim_table_grid(indexed_rows)
-            if trimmed is None:
+            norm_table = normalize_table_grid(
+                indexed_rows,
+                kind="sheet",
+                sheet_name=sheet_name,
+                merged_ranges=merged_by_sheet.get(sheet_name, ()),
+            )
+            if norm_table is None:
                 continue
-            col_start, col_end, rows = trimmed
-            sections.append((sheet_name, col_start, col_end, rows))
+            norm_tables.append(norm_table)
     except IngestionError:
         raise
     except Exception as exc:
@@ -633,12 +627,12 @@ def _parse_xlsx(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[Ta
     finally:
         workbook.close()
 
-    if not sections:
-        return "", [], 0, 0, ()
+    if not norm_tables:
+        return "", [], 0, 0, (), ()
 
-    markdown, tables_meta, meaningful_chars = _render_tabular_sections(sections)
+    markdown, tables_meta, meaningful_chars = render_normalized_tables(norm_tables)
     outline = extract_markdown_outline(markdown)
-    return markdown, outline, len(sections), meaningful_chars, tables_meta
+    return markdown, outline, len(norm_tables), meaningful_chars, tables_meta, tuple(norm_tables)
 
 
 def _format_xlrd_cell(cell: Any, datemode: Literal[0, 1]) -> str:
@@ -658,14 +652,19 @@ def _format_xlrd_cell(cell: Any, datemode: Literal[0, 1]) -> str:
     return _format_cell_value(cell.value)
 
 
-def _parse_xls(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[TableMeta, ...]]:
+def _parse_xls(
+    data: bytes,
+) -> tuple[str, list[OutlineItem], int, int, tuple[TableMeta, ...], tuple[NormalizedTable, ...]]:
     try:
-        workbook = xlrd.open_workbook(file_contents=data)
+        try:
+            workbook = xlrd.open_workbook(file_contents=data, formatting_info=True)
+        except NotImplementedError:
+            workbook = xlrd.open_workbook(file_contents=data)
     except Exception as exc:
         raise IngestionError(IngestionErrorCode.CORRUPTED, f"Failed to open XLS: {exc}") from exc
 
     datemode: Literal[0, 1] = 1 if workbook.datemode == 1 else 0
-    sections: list[tuple[str | None, int, int, list[tuple[int, list[str]]]]] = []
+    norm_tables: list[NormalizedTable] = []
     try:
         for sheet in workbook.sheets():
             indexed_rows: list[tuple[int, list[str]]] = []
@@ -675,22 +674,32 @@ def _parse_xls(data: bytes) -> tuple[str, list[OutlineItem], int, int, tuple[Tab
                 ]
                 indexed_rows.append((r + 1, formatted))
 
-            trimmed = _trim_table_grid(indexed_rows)
-            if trimmed is None:
+            raw_merges = getattr(sheet, "merged_cells", ())
+            sheet_merges = [
+                MergedRange(min_row=rlo + 1, min_col=clo + 1, max_row=rhi, max_col=chi)
+                for rlo, rhi, clo, chi in raw_merges
+            ]
+
+            norm_table = normalize_table_grid(
+                indexed_rows,
+                kind="sheet",
+                sheet_name=str(sheet.name),
+                merged_ranges=sheet_merges,
+            )
+            if norm_table is None:
                 continue
-            col_start, col_end, rows = trimmed
-            sections.append((str(sheet.name), col_start, col_end, rows))
+            norm_tables.append(norm_table)
     except IngestionError:
         raise
     except Exception as exc:
         raise IngestionError(IngestionErrorCode.CORRUPTED, f"Failed to parse XLS: {exc}") from exc
 
-    if not sections:
-        return "", [], 0, 0, ()
+    if not norm_tables:
+        return "", [], 0, 0, (), ()
 
-    markdown, tables_meta, meaningful_chars = _render_tabular_sections(sections)
+    markdown, tables_meta, meaningful_chars = render_normalized_tables(norm_tables)
     outline = extract_markdown_outline(markdown)
-    return markdown, outline, len(sections), meaningful_chars, tables_meta
+    return markdown, outline, len(norm_tables), meaningful_chars, tables_meta, tuple(norm_tables)
 
 
 def _validate_extracted_text(markdown: str, page_count: int, meaningful_chars: int) -> None:
@@ -713,8 +722,9 @@ def _validate_extracted_text(markdown: str, page_count: int, meaningful_chars: i
 
 
 def parse(data: bytes, filename: str) -> ParsedDocument:
-    """Parse raw file bytes into Markdown, outline, format, and page/sheet count."""
+    """Parse raw file bytes into Markdown, outline, format, structure, and page/sheet count."""
     fmt: DocumentFormat = validate_file_before_parse(data, filename)
+    norm_tables: tuple[NormalizedTable, ...] = ()
 
     if fmt == "pdf":
         markdown, outline, page_count, meaningful_chars, tables = _parse_pdf(data)
@@ -725,13 +735,21 @@ def parse(data: bytes, filename: str) -> ParsedDocument:
     elif fmt == "txt":
         markdown, outline, page_count, meaningful_chars, tables = _parse_txt(data)
     elif fmt == "csv":
-        markdown, outline, page_count, meaningful_chars, tables = _parse_csv(data)
+        markdown, outline, page_count, meaningful_chars, tables, norm_tables = _parse_csv(data)
     elif fmt == "xlsx":
-        markdown, outline, page_count, meaningful_chars, tables = _parse_xlsx(data)
+        markdown, outline, page_count, meaningful_chars, tables, norm_tables = _parse_xlsx(data)
     else:  # xls
-        markdown, outline, page_count, meaningful_chars, tables = _parse_xls(data)
+        markdown, outline, page_count, meaningful_chars, tables, norm_tables = _parse_xls(data)
 
     _validate_extracted_text(markdown, page_count, meaningful_chars)
+
+    structure = build_document_structure(
+        fmt=fmt,
+        markdown=markdown,
+        outline=[dict(item) for item in outline],
+        page_count=page_count,
+        normalized_tables=norm_tables,
+    )
 
     return ParsedDocument(
         markdown=markdown,
@@ -739,4 +757,5 @@ def parse(data: bytes, filename: str) -> ParsedDocument:
         format=fmt,
         page_count=page_count,
         tables=tables,
+        structure=structure,
     )

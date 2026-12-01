@@ -167,6 +167,12 @@ class FileContent(Base):
         default=list,
         server_default=text("'[]'::jsonb"),
     )
+    structure: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -186,6 +192,12 @@ class Chunk(Base):
         Index("ix_chunks_user_id", "user_id"),
         Index("ix_chunks_file_id", "file_id"),
         Index("ix_chunks_tsv", "tsv", postgresql_using="gin"),
+        Index(
+            "ix_chunks_normalized_content_trgm",
+            "normalized_content",
+            postgresql_using="gin",
+            postgresql_ops={"normalized_content": "gin_trgm_ops"},
+        ),
         {"schema": APP_SCHEMA},
     )
 
@@ -199,6 +211,14 @@ class Chunk(Base):
     file_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_content: Mapped[str] = mapped_column(
+        Text,
+        Computed(
+            "app.normalize_search_text(coalesce(content, ''))",
+            persisted=True,
+        ),
+        nullable=False,
+    )
     locator: Mapped[dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,
@@ -210,7 +230,7 @@ class Chunk(Base):
         Computed(
             "to_tsvector('russian', coalesce(content, '')) || "
             "to_tsvector('english', coalesce(content, '')) || "
-            "to_tsvector('simple', coalesce(content, ''))",
+            "to_tsvector('simple', app.normalize_search_text(coalesce(content, '')))",
             persisted=True,
         ),
         nullable=False,

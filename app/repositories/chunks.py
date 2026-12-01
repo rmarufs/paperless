@@ -47,15 +47,13 @@ class ChunkRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    async def replace_for_file(
+    async def insert_for_file(
         self,
         session: AsyncSession,
         user_id: UUID,
         file_id: UUID,
         drafts: Sequence[ChunkDraft],
     ) -> list[Chunk]:
-        await self.delete_by_file_id(session, user_id, file_id)
-
         rows = [
             Chunk(
                 user_id=user_id,
@@ -69,6 +67,30 @@ class ChunkRepository:
         session.add_all(rows)
         await session.flush()
         return rows
+
+    async def replace_for_file(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        file_id: UUID,
+        drafts: Sequence[ChunkDraft],
+    ) -> list[Chunk]:
+        await self.delete_by_file_id(session, user_id, file_id)
+        return await self.insert_for_file(session, user_id, file_id, drafts)
+
+    async def delete_by_ids(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        chunk_ids: Sequence[UUID],
+    ) -> None:
+        if not chunk_ids:
+            return
+        stmt = delete(Chunk).where(
+            Chunk.user_id == user_id,
+            Chunk.id.in_(list(chunk_ids)),
+        )
+        await session.execute(stmt)
 
     async def delete_by_file_id(
         self,

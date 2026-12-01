@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal, TypedDict
 
@@ -53,9 +53,10 @@ class OutlineItem(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class TableRowMeta:
-    row_num: int  # 1-based original row number (Excel row or CSV line)
+    row_num: int  # 1-based original row number (Excel row, CSV line, or transposed record index)
     char_start: int
     char_end: int
+    values: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,11 @@ class TableMeta:
     section_char_start: int
     header_char_end: int
     data_rows: tuple[TableRowMeta, ...]
+    headers: tuple[str, ...] = ()
+    caption: str | None = None
+    transposed: bool = False
+    orig_row_start: int = 1
+    orig_row_end: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,7 @@ class ParsedDocument:
     format: DocumentFormat
     page_count: int
     tables: tuple[TableMeta, ...] = ()
+    structure: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

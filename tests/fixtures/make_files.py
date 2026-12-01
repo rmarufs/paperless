@@ -272,6 +272,128 @@ def create_invalid_samples(out_dir: Path, valid_pdf_bytes: bytes) -> None:
     (out_dir / "sample_wrong_ext.docx").write_bytes(valid_pdf_bytes)
 
 
+def create_smart_search_fixtures(out_dir: Path) -> None:
+    """Create fixtures for multi-level headers, transposed, 2000 students, Tajik, and RU/EN."""
+    # 1. XLSX with banner + 3-row merged header + vertical data merges
+    wb_merged = openpyxl.Workbook()
+    ws_m = wb_merged.active
+    assert ws_m is not None
+    ws_m.title = "Ведомость"
+    ws_m.merge_cells("A1:G1")
+    ws_m["A1"] = "Ведомость оплаты студентов за 2025/2026 учебный год"
+    ws_m.merge_cells("A2:A4")
+    ws_m["A2"] = "Группа"
+    ws_m.merge_cells("B2:B4")
+    ws_m["B2"] = "ФИО"
+    ws_m.merge_cells("C2:C4")
+    ws_m["C2"] = "Договор №"
+    ws_m.merge_cells("D2:G2")
+    ws_m["D2"] = "Оплата"
+    ws_m.merge_cells("D3:E3")
+    ws_m["D3"] = "1 семестр"
+    ws_m.merge_cells("F3:G3")
+    ws_m["F3"] = "2 семестр"
+    ws_m["D4"] = "Сумма"
+    ws_m["E4"] = "Статус"
+    ws_m["F4"] = "Сумма"
+    ws_m["G4"] = "Статус"
+
+    ws_m.append(["ИС-21", "Алиев Фарход", "Д-2026-01", 5000, "Оплачено", 5000, "Оплачено"])
+    ws_m.append([None, "Каримова Нигора", "Д-2026-02", 5000, "Оплачено", 0, "Не оплачено"])
+    ws_m.append([None, "Рахимов Далер", "Д-2026-03", 5000, "Оплачено", 5000, "Оплачено"])
+    ws_m.merge_cells("A5:A7")
+    ws_m.append(["ЭК-102", "Собирова Мадина", "Д-2026-04", 0, "Не оплачено", None, None])
+    wb_merged.save(str(out_dir / "sample_merged_headers.xlsx"))
+
+    # 2. Transposed XLSX (attribute names in column A, records in columns B..E)
+    wb_tr = openpyxl.Workbook()
+    ws_t = wb_tr.active
+    assert ws_t is not None
+    ws_t.title = "Карточки"
+    transposed_rows = [
+        ["ФИО", "Назаров Бахром", "Юсупова Зарина", "Мирзоев Шариф", "Холова Гулчехра"],
+        ["Группа", "ПИ-31", "ПИ-31", "ПИ-32", "ПИ-32"],
+        ["Договор №", "ТР-101", "ТР-102", "ТР-103", "ТР-104"],
+        ["Дата", date(2026, 2, 10), date(2026, 2, 11), date(2026, 2, 12), date(2026, 2, 13)],
+        ["Сумма", 6500, 0, 6500, 6500],
+        ["Оплата", "Оплачено", "Не оплачено", "Оплачено", "Оплачено"],
+    ]
+    for row in transposed_rows:
+        ws_t.append(row)
+    wb_tr.save(str(out_dir / "sample_transposed.xlsx"))
+
+    # 3. ~2000 rows of students with payment statuses (5 specific unpaid cases hidden deep)
+    wb_big = openpyxl.Workbook()
+    ws_b = wb_big.active
+    assert ws_b is not None
+    ws_b.title = "Студенты"
+    ws_b.append(["№", "ФИО", "Группа", "Договор №", "Сумма", "Статус оплаты", "Дата оплаты"])
+
+    special_unpaid: dict[int, tuple[str, str, str, int | None, str | None, date | None]] = {
+        412: ("Шарипов Рустам Каримович", "ИС-24", "ДОГ-2026-0412", 0, "Не оплачено", None),
+        987: ("Гулова Тахмина Саидовна", "ЭК-19", "ДОГ-2026-0987", None, None, None),
+        1423: ("Одинаев Фирдавс Бобоевич", "ПИ-11", "ДОГ-2026-1423", 0, "нет", None),
+        1750: ("Сафарова Манижа Азизовна", "ЮР-08", "ДОГ-2026-1750", 0, "Қарздор", None),
+        1991: ("Бобоев Джамшед Носирович", "ФК-03", "ДОГ-2026-1991", 0, "Не оплачен", None),
+    }
+    groups = ["ИС-21", "ИС-22", "ЭК-18", "ПИ-10", "ЮР-07", "ФК-02"]
+    for idx in range(1, 2001):
+        if idx in special_unpaid:
+            fio, grp, contract, amount, pay_status, pay_date = special_unpaid[idx]
+            ws_b.append([idx, fio, grp, contract, amount, pay_status, pay_date])
+        else:
+            ws_b.append(
+                [
+                    idx,
+                    f"Студент_{idx:04d} Тестовый",
+                    groups[idx % len(groups)],
+                    f"ДОГ-2026-{idx:04d}",
+                    5500,
+                    "Оплачено",
+                    date(2026, 1 + (idx % 9), 1 + (idx % 25)),
+                ]
+            )
+    wb_big.save(str(out_dir / "sample_students_2000.xlsx"))
+
+    # 4. Document in Tajik using ӣ ӯ ҳ ҷ қ ғ
+    tajik_text = (
+        "# Низомномаи пардохти таҳсил\n\n"
+        "Ҳар як донишҷӯ бояд маблағи шартномаи таҳсилро то санаи 15.09.2026 пурра пардохт намояд.\n"
+        "Донишҷӯёне, ки дар муҳлати муқарраршуда пардохт накардаанд, ҳамчун қарздор ба қайд "
+        "гирифта мешаванд.\n\n"
+        "## Ҳуҷҷатҳои зарурӣ ва маълумоти иловагӣ\n\n"
+        "Барои барасмиятдарории шартномаи №77/ТҶ нусхаи шиноснома, ҷадвали дарсӣ ва расиди "
+        "бонкӣ талаб карда мешавад. Пардохтҳои ғайринақдӣ тавассути суратҳисоби донишгоҳ қабул "
+        "мегарданд.\n"
+    )
+    (out_dir / "sample_tajik.txt").write_bytes(tajik_text.encode("utf-8"))
+
+    # 5. Mixed Russian / English DOCX with contract codes, dates, and embedded table
+    mixed_doc = docx.Document()
+    mixed_doc.add_heading("Соглашение о сервисном обслуживании / Service Agreement", level=1)
+    mixed_doc.add_paragraph(
+        "Договор №45/2026 от 15.04.2026 заключён между сторонами по счёту INV-9021. "
+        "Payment deadline is 14 business days after invoice date; late fee is 0.2% per day."
+    )
+    mixed_doc.add_heading("Условия оплаты / Payment Terms", level=2)
+    mixed_doc.add_paragraph(
+        "Заказчик перечисляет предоплату 30% в сомони или долларах США. "
+        "All overdue invoices with status Unpaid are escalated to Finance Department."
+    )
+    tbl = mixed_doc.add_table(rows=3, cols=4)
+    for c_idx, h in enumerate(["Invoice", "Клиент", "Дата", "Status"]):
+        tbl.rows[0].cells[c_idx].text = h
+    tbl.rows[1].cells[0].text = "INV-9021"
+    tbl.rows[1].cells[1].text = "ООО «Восток»"
+    tbl.rows[1].cells[2].text = "15.04.2026"
+    tbl.rows[1].cells[3].text = "Paid"
+    tbl.rows[2].cells[0].text = "INV-9022"
+    tbl.rows[2].cells[1].text = "ООО «Памир»"
+    tbl.rows[2].cells[2].text = "20.04.2026"
+    tbl.rows[2].cells[3].text = "Unpaid"
+    mixed_doc.save(str(out_dir / "sample_mixed_ru_en.docx"))
+
+
 def maybe_convert_legacy_office(out_dir: Path, docx_path: Path, xlsx_path: Path) -> None:
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
@@ -294,6 +416,7 @@ def main() -> None:
     create_csv_cp1251(FIXTURES_DIR)
     create_txts(FIXTURES_DIR)
     create_invalid_samples(FIXTURES_DIR, valid_pdf_bytes)
+    create_smart_search_fixtures(FIXTURES_DIR)
     maybe_convert_legacy_office(FIXTURES_DIR, docx_path, xlsx_path)
     print(f"Generated fixture files in {FIXTURES_DIR}")
 

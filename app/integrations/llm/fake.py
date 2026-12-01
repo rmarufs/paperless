@@ -87,10 +87,18 @@ def _extract_keywords(question: str) -> str:
 
 
 def _extract_first_excerpt(tool_content: str) -> str | None:
-    if not tool_content.startswith("[1] "):
+    start_idx = -1
+    if tool_content.startswith("[1] "):
+        start_idx = 0
+    else:
+        marker_pos = tool_content.find("\n[1] ")
+        if marker_pos != -1:
+            start_idx = marker_pos + 1
+    if start_idx == -1:
         return None
-    next_idx = tool_content.find("\n\n[2] ")
-    block = tool_content if next_idx == -1 else tool_content[:next_idx]
+    sliced = tool_content[start_idx:]
+    next_idx = sliced.find("\n\n[2] ")
+    block = sliced if next_idx == -1 else sliced[:next_idx]
     nl_idx = block.find("\n")
     body = block[nl_idx + 1 :] if nl_idx != -1 else block[4:]
     collapsed = " ".join(body.split())
@@ -105,7 +113,8 @@ def _extract_first_excerpt(tool_content: str) -> str | None:
 def _is_english_prompt(messages: Sequence[dict[str, Any]]) -> bool:
     for msg in messages:
         if msg.get("role") == "system":
-            return "This is not in your files." in str(msg.get("content") or "")
+            text = str(msg.get("content") or "")
+            return "This is not in your files." in text or "You are an assistant" in text
     return False
 
 
@@ -157,6 +166,9 @@ class FakeLLMProvider:
         not_found = "This is not in your files." if is_en else "В ваших файлах этого нет."
         last_msg = messages[-1] if messages else {}
         role = last_msg.get("role")
+        tool_names = {
+            str(t.get("function", {}).get("name", "")) for t in (tools or ()) if isinstance(t, dict)
+        }
 
         if role == "user" and tools:
             query = _extract_keywords(str(last_msg.get("content") or ""))
@@ -171,11 +183,52 @@ class FakeLLMProvider:
             )
 
         if role == "tool":
-            snippet = _extract_first_excerpt(str(last_msg.get("content") or ""))
-            if snippet is None:
-                return FakeLLMStep(text_chunks=(not_found,))
-            prefix = "According to your document: " if is_en else "По данным документа: "
-            return FakeLLMStep(text_chunks=(prefix, f"{snippet} ", "[1]."))
+            # Scan all tool outputs since the last real user message for any numbered excerpt.
+            last_user_idx = -1
+            last_user_text = ""
+            for idx, m in enumerate(messages):
+                if m.get("role") == "user":
+                    content_str = str(m.get("content") or "")
+                    if not content_str.startswith("["):
+                        last_user_idx = idx
+                        last_user_text = content_str
+
+            turn_msgs = messages[last_user_idx + 1 :] if last_user_idx >= 0 else list(messages)
+            for m in reversed(turn_msgs):
+                if m.get("role") == "tool":
+                    snippet = _extract_first_excerpt(str(m.get("content") or ""))
+                    if snippet is not None:
+                        prefix = (
+                            "According to your document: " if is_en else "По данным документа: "
+                        )
+                        return FakeLLMStep(text_chunks=(prefix, f"{snippet} ", "[1]."))
+
+            # Nothing found yet: if multi-tool agent is enabled, perform structure + relaxed query
+            # so at least 3 distinct searches run before saying not found.
+            tool_count = sum(1 for m in turn_msgs if m.get("role") == "tool")
+            if "get_file_structure" in tool_names and tool_count == 1:
+                return FakeLLMStep(
+                    tool_calls=(
+                        LLMToolCall(
+                            call_id="fake_struct_2",
+                            name="get_file_structure",
+                            arguments={},
+                        ),
+                    ),
+                )
+            if "get_file_structure" in tool_names and tool_count == 2:
+                keywords = _extract_keywords(last_user_text).split()
+                longest = max(keywords, key=len) if keywords else last_user_text.strip()[:40]
+                return FakeLLMStep(
+                    tool_calls=(
+                        LLMToolCall(
+                            call_id="fake_search_3",
+                            name="search_documents",
+                            arguments={"query": longest},
+                        ),
+                    ),
+                )
+            return FakeLLMStep(text_chunks=(not_found,))
 
         return FakeLLMStep(text_chunks=(not_found,))
 

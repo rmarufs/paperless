@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.services.ingestion.parsers import _col_index_to_letter, extract_markdown_outline
+from app.services.ingestion.tables import (
+    format_self_contained_row,
+    parse_markdown_tables,
+)
 from app.services.ingestion.types import (
     IMAGE_MARKER,
     ChunkDraft,
@@ -18,7 +22,7 @@ MAX_CHUNK_WORDS = 500
 MAX_OVERLAP_WORDS = 150
 
 MIN_TABLE_CHUNK_ROWS = 20
-TARGET_TABLE_CHUNK_ROWS = 45
+TARGET_TABLE_CHUNK_ROWS = 40
 MAX_TABLE_CHUNK_ROWS = 50
 
 _PAGE_MARKER_RE = re.compile(r"<!-- page:(\d+) -->")
@@ -27,7 +31,6 @@ _HEADING_LINE_RE = re.compile(r"^#{1,3}\s+.+$")
 _BLANK_SPLIT_RE = re.compile(r"(?:\n[ \t]*\n)+")
 _SENTENCE_END_RE = re.compile(r'(?<=[.!?…])[»"\'\)\]]*(?:\s+|$)')
 _WORD_RE = re.compile(r"\S+")
-_SHEET_HEADING_RE = re.compile(r"^## Лист:\s*(.+)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,72 +345,40 @@ def _chunk_text_document(doc: ParsedDocument) -> list[ChunkDraft]:
 
 def _infer_tables_from_markdown(doc: ParsedDocument) -> tuple[TableMeta, ...]:
     """Fallback table extractor if ParsedDocument was constructed manually without TableMeta."""
-    markdown = doc.markdown
-    lines_with_offsets: list[tuple[int, int, str]] = []
-    offset = 0
-    for raw_line in markdown.splitlines(keepends=True):
-        stripped = raw_line.rstrip("\r\n")
-        lines_with_offsets.append((offset, offset + len(stripped), stripped))
-        offset += len(raw_line)
-
+    parsed = parse_markdown_tables(doc.markdown)
     tables: list[TableMeta] = []
-    i = 0
-    n = len(lines_with_offsets)
-
-    while i < n:
-        line_start, _, line_text = lines_with_offsets[i]
-        sheet_name: str | None = None
-        section_heading: str | None = None
-        section_char_start = line_start
-
-        sheet_match = _SHEET_HEADING_RE.match(line_text)
-        if sheet_match and doc.format in ("xlsx", "xls"):
-            sheet_name = sheet_match.group(1).strip()
-            section_heading = line_text
-            i += 1
-            while i < n and not lines_with_offsets[i][2].strip():
-                i += 1
-            if i >= n:
-                break
-
-        if i + 1 < n and lines_with_offsets[i][2].startswith("|"):
-            header_start, _, header_line = lines_with_offsets[i]
-            _, sep_end, sep_line = lines_with_offsets[i + 1]
-            if not sep_line.startswith("|"):
-                i += 1
-                continue
-            if section_heading is None:
-                section_char_start = header_start
-
-            col_count = max(header_line.count("|") - 1, 1)
-            data_rows: list[TableRowMeta] = []
-            j = i + 2
-            row_num = 2
-            while j < n and lines_with_offsets[j][2].startswith("|"):
-                r_start, r_end, _ = lines_with_offsets[j]
-                data_rows.append(TableRowMeta(row_num=row_num, char_start=r_start, char_end=r_end))
-                row_num += 1
-                j += 1
-
-            tables.append(
-                TableMeta(
-                    kind="sheet" if doc.format in ("xlsx", "xls") else "csv",
-                    sheet_name=sheet_name,
-                    section_heading=section_heading,
-                    header_line=header_line,
-                    separator_line=sep_line,
-                    col_start=1,
-                    col_end=col_count,
-                    header_row_num=1,
-                    section_char_start=section_char_start,
-                    header_char_end=sep_end,
-                    data_rows=tuple(data_rows),
-                )
+    for mt in parsed:
+        is_sheet = doc.format in ("xlsx", "xls")
+        sheet_name = mt.sheet_name if is_sheet else None
+        section_heading = f"## Лист: {sheet_name}" if sheet_name else None
+        header_line = "| " + " | ".join(mt.headers) + " |"
+        sep_line = "| " + " | ".join("---" for _ in mt.headers) + " |"
+        row_metas = tuple(
+            TableRowMeta(
+                row_num=row_num,
+                char_start=span[0],
+                char_end=span[1],
+                values=vals,
             )
-            i = j
-        else:
-            i += 1
-
+            for (row_num, vals), span in zip(mt.rows, mt.row_char_spans, strict=False)
+        )
+        tables.append(
+            TableMeta(
+                kind="sheet" if is_sheet else "csv",
+                sheet_name=sheet_name,
+                section_heading=section_heading,
+                header_line=header_line,
+                separator_line=sep_line,
+                col_start=1,
+                col_end=max(len(mt.headers), 1),
+                header_row_num=1,
+                section_char_start=mt.section_char_start,
+                header_char_end=mt.header_char_end,
+                data_rows=row_metas,
+                headers=mt.headers,
+                caption=mt.caption,
+            )
+        )
     return tuple(tables)
 
 
@@ -428,16 +399,13 @@ def _balanced_table_slices(total_rows: int) -> list[tuple[int, int]]:
 
 
 def _chunk_tabular_document(doc: ParsedDocument) -> list[ChunkDraft]:
-    """Chunk XLSX/XLS/CSV tables into 20-50 row slices with repeated headers.
+    """Chunk XLSX/XLS/CSV tables into 20-50 row groups with headers and self-contained rows.
 
-    char_start / char_end rule for Markdown highlighting:
-    - For the first chunk of each table (slice_idx == 0), ``doc.markdown[char_start:char_end]``
-      matches ``chunk.content`` verbatim (from section/table header through the slice's last row).
-    - For subsequent chunks (slice_idx > 0), ``chunk.content`` prepends the repeated sheet heading
-      (if any) and Markdown table header/separator lines so the chunk is self-contained, while
-      ``char_start`` and ``char_end`` point strictly to that chunk's data rows in ``doc.markdown``.
-      Thus ``doc.markdown[char_start:char_end]`` matches ``chunk.content`` after removing the
-      repeated table header prefix.
+    Each chunk starts with the sheet/table header (column list + optional caption), followed by
+    self-contained row records:
+        ``Строка N | Лист: …; Столбец1: значение; Столбец2: значение …``
+    Meanwhile, ``locator["char_start"]`` and ``locator["char_end"]`` point to the exact matching
+    rows in ``doc.markdown`` so opening a citation highlights the source table in the Viewer.
     """
     tables = doc.tables if doc.tables else _infer_tables_from_markdown(doc)
     if not tables:
@@ -447,10 +415,18 @@ def _chunk_tabular_document(doc: ParsedDocument) -> list[ChunkDraft]:
     position = 0
 
     for table in tables:
+        headers = table.headers
+        if not headers:
+            raw_cells = [c.strip() for c in table.header_line.strip().strip("|").split("|")]
+            headers = tuple(raw_cells)
+
+        prefix_lines: list[str] = []
         if table.section_heading is not None:
-            prefix = f"{table.section_heading}\n\n{table.header_line}\n{table.separator_line}"
-        else:
-            prefix = f"{table.header_line}\n{table.separator_line}"
+            prefix_lines.append(table.section_heading)
+        if table.caption:
+            prefix_lines.append(table.caption)
+        prefix_lines.append("Столбцы: " + " | ".join(headers))
+        prefix = "\n".join(prefix_lines)
 
         col_start_letter = _col_index_to_letter(table.col_start)
         col_end_letter = _col_index_to_letter(table.col_end)
@@ -468,6 +444,8 @@ def _chunk_tabular_document(doc: ParsedDocument) -> list[ChunkDraft]:
                     "kind": "sheet",
                     "sheet": table.sheet_name or "",
                     "range": cell_range,
+                    "row_from": table.header_row_num,
+                    "row_to": table.header_row_num,
                     "char_start": char_start,
                     "char_end": char_end,
                 }
@@ -487,9 +465,18 @@ def _chunk_tabular_document(doc: ParsedDocument) -> list[ChunkDraft]:
             rows_slice = table.data_rows[start_i:end_i]
             rows_char_start = rows_slice[0].char_start
             rows_char_end = rows_slice[-1].char_end
-            rows_md = doc.markdown[rows_char_start:rows_char_end]
 
-            content = f"{prefix}\n{rows_md}"
+            record_lines = [
+                format_self_contained_row(
+                    row_num=r.row_num,
+                    headers=headers,
+                    values=r.values,
+                    sheet_name=table.sheet_name,
+                )
+                for r in rows_slice
+            ]
+            content = f"{prefix}\n\n" + "\n".join(record_lines)
+
             char_start = table.section_char_start if slice_idx == 0 else rows_char_start
             char_end = rows_char_end
 
@@ -497,19 +484,31 @@ def _chunk_tabular_document(doc: ParsedDocument) -> list[ChunkDraft]:
             last_row_num = rows_slice[-1].row_num
 
             if table.kind == "sheet":
-                cell_range = f"{col_start_letter}{first_row_num}:{col_end_letter}{last_row_num}"
+                if table.transposed:
+                    cell_range = (
+                        f"{col_start_letter}{table.orig_row_start}"
+                        f":{col_end_letter}{table.orig_row_end}"
+                    )
+                else:
+                    cell_range = f"{col_start_letter}{first_row_num}:{col_end_letter}{last_row_num}"
                 locator = {
                     "kind": "sheet",
                     "sheet": table.sheet_name or "",
                     "range": cell_range,
+                    "row_from": rows_slice[0].row_num,
+                    "row_to": rows_slice[-1].row_num,
                     "char_start": char_start,
                     "char_end": char_end,
                 }
+                if table.transposed:
+                    locator["transposed"] = True
             else:
                 locator = {
                     "kind": "rows",
                     "row_from": first_row_num,
                     "row_to": last_row_num,
+                    "data_row_from": rows_slice[0].row_num,
+                    "data_row_to": rows_slice[-1].row_num,
                     "char_start": char_start,
                     "char_end": char_end,
                 }

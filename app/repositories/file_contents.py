@@ -29,11 +29,14 @@ class FileContentRepository:
         *,
         markdown: str,
         outline: list[dict[str, Any]],
+        structure: dict[str, Any] | None = None,
     ) -> FileContent:
         existing = await self.get_by_file_id(session, user_id, file_id)
         if existing is not None:
             existing.markdown = markdown
             existing.outline = outline
+            if structure is not None:
+                existing.structure = structure
             await session.flush()
             return existing
 
@@ -42,6 +45,7 @@ class FileContentRepository:
             user_id=user_id,
             markdown=markdown,
             outline=outline,
+            structure=structure if structure is not None else {},
         )
         session.add(content)
         await session.flush()

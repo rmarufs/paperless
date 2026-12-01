@@ -264,6 +264,7 @@ class AsyncFileProcessor:
                 job.file_id,
                 markdown=parsed_doc.markdown,
                 outline=outline_dicts,
+                structure=parsed_doc.structure,
             )
             await _chunk_repo.replace_for_file(session, job.user_id, job.file_id, chunks)
 
