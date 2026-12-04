@@ -190,12 +190,24 @@ def test_full_user_journey_desktop_and_mobile(
             )
 
         saved_chat_url = page.url
+        chat_id = saved_chat_url.rstrip("/").rsplit("/", 1)[-1]
         page.locator("#chat-full-root [data-chat-title-trigger]").click()
         title_input = page.locator("#chat-full-root [data-chat-title-input]")
         title_input.wait_for(state="visible", timeout=5000)
         title_input.fill("Проверка договора поставки")
-        title_input.press("Enter")
+        with page.expect_response(
+            lambda resp: (
+                resp.request.method == "PATCH" and resp.url.endswith(f"/api/chats/{chat_id}")
+            ),
+            timeout=5000,
+        ) as rename_resp_info:
+            title_input.press("Enter")
+        assert rename_resp_info.value.status == 200
         title_input.wait_for(state="hidden", timeout=5000)
+        assert (
+            page.locator("#chat-full-root [data-chat-title]").inner_text().strip()
+            == "Проверка договора поставки"
+        )
 
         page.goto(f"{live_server_url}/", wait_until="networkidle")
         page.locator("#home-chats-list .ch-row").first.wait_for(state="visible", timeout=10000)

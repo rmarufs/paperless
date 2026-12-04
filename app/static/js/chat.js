@@ -151,6 +151,12 @@
     return { fileId: decodeURIComponent(match[1]), chunks: chunks };
   }
 
+  function getChatIdFromPath() {
+    var path = window.location.pathname || "";
+    var match = path.match(/^\/chat\/([^/]+)$/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
   function isNotInFilesMessage(content, citations) {
     if (Array.isArray(citations) && citations.length > 0) {
       return false;
@@ -172,6 +178,7 @@
     var titleTriggerEl = rootEl.querySelector("[data-chat-title-trigger]");
     var titleInputEl = rootEl.querySelector("[data-chat-title-input]");
     var titleEl = rootEl.querySelector("[data-chat-title]");
+    var titleRenameErrEl = rootEl.querySelector("[data-chat-rename-error]");
     var subtitleEl = rootEl.querySelector("[data-chat-subtitle]");
     var emptyEl = rootEl.querySelector("[data-chat-empty]");
     var msgsEl = rootEl.querySelector("[data-chat-msgs]");
@@ -195,6 +202,8 @@
       autoScroll: true,
       lastFailedTurn: null,
       isRenamingTitle: false,
+      isSavingTitle: false,
+      hasLocalRename: false,
       ignoreTitleBlur: false,
     };
 
@@ -283,9 +292,25 @@
       }
     }
 
+    function clearRenameError() {
+      if (titleRenameErrEl) {
+        titleRenameErrEl.textContent = "";
+        titleRenameErrEl.hidden = true;
+      }
+    }
+
+    function showRenameError(message) {
+      if (titleRenameErrEl) {
+        titleRenameErrEl.textContent = message || tr("chat.error.network");
+        titleRenameErrEl.hidden = false;
+      }
+    }
+
     function closeInlineRename() {
       state.isRenamingTitle = false;
+      state.isSavingTitle = false;
       if (titleInputEl) {
+        titleInputEl.disabled = false;
         titleInputEl.hidden = true;
       }
       if (titleTriggerEl) {
@@ -294,11 +319,19 @@
     }
 
     function startInlineRename() {
-      if (!state.chatId || !titleTriggerEl || !titleInputEl || state.isRenamingTitle) {
+      if (
+        !state.chatId ||
+        !titleTriggerEl ||
+        !titleInputEl ||
+        state.isRenamingTitle ||
+        state.isSavingTitle
+      ) {
         return;
       }
+      clearRenameError();
       state.isRenamingTitle = true;
       state.ignoreTitleBlur = false;
+      titleInputEl.disabled = false;
       titleInputEl.value = state.title || "";
       titleTriggerEl.hidden = true;
       titleInputEl.hidden = false;
@@ -307,28 +340,44 @@
     }
 
     function cancelInlineRename() {
+      if (state.isSavingTitle) {
+        return;
+      }
       state.ignoreTitleBlur = true;
       closeInlineRename();
       updateHeader();
     }
 
     function commitInlineRename() {
-      if (!state.isRenamingTitle || !titleInputEl || !state.chatId) {
+      if (
+        !state.isRenamingTitle ||
+        state.isSavingTitle ||
+        !titleInputEl ||
+        !state.chatId
+      ) {
         return;
       }
       var targetChatId = state.chatId;
       var oldTitle = state.title || "";
       var trimmed = titleInputEl.value.trim();
-      closeInlineRename();
 
-      if (!trimmed || trimmed.length > 60 || trimmed === oldTitle) {
+      if (!trimmed || trimmed === oldTitle) {
+        closeInlineRename();
         updateHeader();
         return;
       }
 
-      // Optimistic update, revert on error.
-      state.title = trimmed;
-      updateHeader();
+      if (trimmed.length > 60) {
+        closeInlineRename();
+        updateHeader();
+        showRenameError(tr("chat.error.title_invalid"));
+        return;
+      }
+
+      clearRenameError();
+      state.isSavingTitle = true;
+      state.ignoreTitleBlur = true;
+      titleInputEl.disabled = true;
 
       var csrf = getCookie("csrf_token");
       fetch("/api/chats/" + encodeURIComponent(targetChatId), {
@@ -341,7 +390,18 @@
       })
         .then(function (resp) {
           if (!resp.ok) {
-            throw new Error("rename_failed");
+            return resp
+              .json()
+              .catch(function () {
+                return {};
+              })
+              .then(function (body) {
+                var apiErr = new Error(
+                  (body && body.detail) || tr("chat.error.unavailable")
+                );
+                apiErr.isApiError = true;
+                throw apiErr;
+              });
           }
           return resp.json();
         })
@@ -351,6 +411,8 @@
           }
           var finalTitle = (updated && updated.title) || trimmed;
           state.title = finalTitle;
+          state.hasLocalRename = true;
+          closeInlineRename();
           updateHeader();
           window.dispatchEvent(
             new CustomEvent("paperless:chat-renamed", {
@@ -358,11 +420,18 @@
             })
           );
         })
-        .catch(function () {
-          if (state.chatId === targetChatId) {
-            state.title = oldTitle;
-            updateHeader();
+        .catch(function (err) {
+          if (state.chatId !== targetChatId) {
+            return;
           }
+          state.title = oldTitle;
+          closeInlineRename();
+          updateHeader();
+          showRenameError(
+            err && err.isApiError && err.message
+              ? err.message
+              : tr("chat.error.network")
+          );
         });
     }
 
@@ -780,8 +849,15 @@
           if (!data) {
             return;
           }
+          var isSameChat = state.chatId === data.id;
           state.chatId = data.id;
-          state.title = data.title;
+          if (!isSameChat) {
+            state.hasLocalRename = false;
+            clearRenameError();
+          }
+          if (!state.isRenamingTitle && !state.isSavingTitle && !(isSameChat && state.hasLocalRename)) {
+            state.title = data.title;
+          }
           state.updatedAt = data.updated_at;
           state.hasMessages = Array.isArray(data.messages) && data.messages.length > 0;
           state.lastFailedTurn = null;
@@ -802,7 +878,9 @@
           }
 
           setMessagesVisible(state.hasMessages);
-          updateHeader();
+          if (!state.isRenamingTitle && !state.isSavingTitle) {
+            updateHeader();
+          }
           updatePlaceholder();
           highlightActiveSourceCards();
 
@@ -832,8 +910,10 @@
         stopActiveStream();
       }
       closeInlineRename();
+      clearRenameError();
       state.chatId = null;
       state.title = null;
+      state.hasLocalRename = false;
       state.updatedAt = null;
       state.hasMessages = false;
       state.lastFailedTurn = null;
@@ -1180,6 +1260,12 @@
             } else if (eventName === "done" && payload) {
               finished = true;
               donePayload = payload;
+              if (payload.chat_id) {
+                state.chatId = payload.chat_id;
+                if (mode === "panel") {
+                  writeSideState(true, state.chatId);
+                }
+              }
               if (reducedMotion || displayedCount >= queuedText.length) {
                 finalizeCompletedTurn(payload);
               } else {
@@ -1272,12 +1358,15 @@
             return;
           }
           event.preventDefault();
+          if (state.isSavingTitle) {
+            return;
+          }
           state.ignoreTitleBlur = true;
           commitInlineRename();
         }
       });
       titleInputEl.addEventListener("blur", function () {
-        if (state.ignoreTitleBlur) {
+        if (state.ignoreTitleBlur || state.isSavingTitle) {
           state.ignoreTitleBlur = false;
           return;
         }
@@ -1385,7 +1474,7 @@
       createChatWidget(fullRoot, {
         mode: "full",
         i18n: fullI18n,
-        chatId: fullState.chatId || null,
+        chatId: fullState.chatId || getChatIdFromPath() || null,
         title: fullState.title || null,
         updatedAt: fullState.updatedAt || null,
         readyFilesCount:
@@ -1433,9 +1522,10 @@
 
     window.PaperlessChat = {
       openSidePanel: function (chatId) {
+        var hadWidget = Boolean(panelWidget);
         writeSideState(true, chatId || null);
         syncPanelVisibility();
-        if (panelWidget) {
+        if (panelWidget && hadWidget) {
           if (chatId) {
             panelWidget.loadSavedChat(chatId);
           } else {

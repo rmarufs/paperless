@@ -59,6 +59,7 @@
       <span>{{ t("chat.btn.side") }}</span>
     </button>
   </header>
+  <div class="chat-rename-error" data-chat-rename-error role="alert" hidden></div>
 
   {% set chat_initial_has_chat = chat_state.chatId is not none %}
   {% include "_chat_body.html" %}

@@ -134,6 +134,20 @@ body.chat-page nav.nav {
   display: none;
 }
 
+.chat-rename-error {
+  flex-shrink: 0;
+  padding: 8px 16px;
+  background: var(--err-soft);
+  border-bottom: 1px solid var(--err);
+  color: var(--err);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.chat-rename-error[hidden] {
+  display: none;
+}
+
 .newc {
   height: 34px;
   padding: 0 13px;

@@ -531,3 +531,101 @@ def test_chat_pending_indicator_on_delayed_response(
         )
 
     run_in_playwright(_scenario)
+
+
+def test_chat_inline_rename_waits_for_patch_and_handles_error(
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    live_fake_llm: FakeLLMProvider,
+    run_in_playwright: PlaywrightRunner,
+) -> None:
+    email = f"chat_rename_{uuid4().hex[:8]}@example.com"
+    live_fake_llm.reset()
+    live_fake_llm.mode = "search"
+
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _login_fresh_user(page, live_server_url, live_fake_auth, email)
+        _upload_and_wait_ready(page, live_server_url, FILES_DIR / "sample_utf8.txt")
+
+        page.goto(f"{live_server_url}/chat", wait_until="networkidle")
+        input_el = page.locator("#chat-full-root [data-chat-input]")
+        input_el.fill("Контакты поддержки")
+        input_el.press("Enter")
+        page.locator("#chat-full-root .src").first.wait_for(state="visible", timeout=15000)
+        assert CHAT_URL_RE.search(page.url) is not None
+        chat_id = page.url.rsplit("/", 1)[-1]
+
+        # 1. Failed PATCH shows error message and keeps old title.
+        def _fail_patch(route: object) -> None:
+            from playwright.sync_api import Route
+
+            assert isinstance(route, Route)
+            if route.request.method == "PATCH":
+                route.fulfill(
+                    status=500,
+                    content_type="application/json",
+                    body='{"detail":"Не удалось переименовать чат."}',
+                )
+            else:
+                route.continue_()
+
+        patch_pattern = f"**/api/chats/{chat_id}"
+        page.route(patch_pattern, _fail_patch)
+
+        title_trigger = page.locator("#chat-full-root [data-chat-title-trigger]")
+        title_input = page.locator("#chat-full-root [data-chat-title-input]")
+        title_el = page.locator("#chat-full-root [data-chat-title]")
+        err_el = page.locator("#chat-full-root [data-chat-rename-error]")
+
+        old_title = title_el.inner_text().strip()
+        title_trigger.click()
+        title_input.wait_for(state="visible", timeout=5000)
+        title_input.fill("Ошибочное название")
+        with page.expect_response(
+            lambda resp: (
+                resp.request.method == "PATCH" and resp.url.endswith(f"/api/chats/{chat_id}")
+            ),
+            timeout=5000,
+        ):
+            title_input.press("Enter")
+
+        title_input.wait_for(state="hidden", timeout=5000)
+        err_el.wait_for(state="visible", timeout=5000)
+        assert "Не удалось переименовать чат." in err_el.inner_text()
+        assert title_el.inner_text().strip() == old_title
+        page.unroute(patch_pattern)
+
+        # 2. Delayed PATCH keeps input open and title old until response arrives.
+        def _delay_patch(route: object) -> None:
+            import time
+
+            from playwright.sync_api import Route
+
+            assert isinstance(route, Route)
+            if route.request.method == "PATCH":
+                time.sleep(0.35)
+            route.continue_()
+
+        page.route(patch_pattern, _delay_patch)
+        title_trigger.click()
+        title_input.wait_for(state="visible", timeout=5000)
+        err_el.wait_for(state="hidden", timeout=5000)
+        title_input.fill("Подтверждённое название")
+        with page.expect_response(
+            lambda resp: (
+                resp.request.method == "PATCH" and resp.url.endswith(f"/api/chats/{chat_id}")
+            ),
+            timeout=5000,
+        ) as ok_resp:
+            title_input.press("Enter")
+            # Input stays visible and title unchanged while PATCH is delayed.
+            assert title_input.is_visible()
+            assert (title_el.text_content() or "").strip() == old_title
+
+        assert ok_resp.value.status == 200
+        title_input.wait_for(state="hidden", timeout=5000)
+        assert title_el.inner_text().strip() == "Подтверждённое название"
+        page.unroute(patch_pattern)
+
+    run_in_playwright(_scenario)
