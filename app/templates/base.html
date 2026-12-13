@@ -229,7 +229,7 @@
   {% endif %}
   <script src="/static/js/ui.js" defer></script>
   {% if show_chat_panel %}
-  <script src="/static/js/chat.js" defer></script>
+  <script type="module" src="/static/js/chat.js"></script>
   {% endif %}
   {% block scripts %}{% endblock %}
 </body>
