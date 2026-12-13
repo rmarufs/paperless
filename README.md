@@ -68,6 +68,10 @@ Tests use the `paperless_test` database and local fakes, so no internet access i
 
 See `.env.example` for the full list, including the test DB URLs, size limits and timeouts.
 
+## Deployment
+
+Deployed on Render (Docker, `frankfurt` / EU Central region) with Supabase (PostgreSQL + Auth) and Gmail SMTP. See `docs/deploy.md` for the full setup and deployment guide.
+
 ## Known limitations
 
 - **No OCR:** scanned PDFs without a text layer are rejected, and embedded images become an "Image" placeholder.

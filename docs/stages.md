@@ -12,12 +12,4 @@
 - [x] 7. «Файлы» и просмотр: коллекции, статусы, счётчик, удаление, замена, просмотр с оглавлением и подсветкой
 - [x] 8. Чат и главная: агент с поиском, ответ по частям, ссылки, сохранение до 14 чатов, главная
 - [x] 9. Сквозные проверки: сценарии Playwright на ПК и телефоне, подготовка к продакшену
-- [ ] 10. Docker и выпуск: Docker-образ, Render, Supabase, письма через Gmail
-  - [x] В репозитории: `Dockerfile`, `.dockerignore` и `scripts/start.sh` (образ Python 3.14 с `antiword`, запуск `alembic upgrade head` и Uvicorn)
-  - [x] В репозитории: `render.yaml` (регион `frankfurt`) и тест конфигурации `tests/unit/test_deploy_config.py`
-  - [x] В репозитории: инструкция `docs/deploy.md` и шаблон настроек `.env.example` для Supabase, Gmail SMTP и Render
-  - [ ] Вручную: создать проект Supabase (Central EU / Frankfurt), получить ключи и строки подключения Session pooler (порт 5432)
-  - [ ] Вручную: применить миграции к базе Supabase и задать пароль роли `paperless_app`
-  - [ ] Вручную: настроить Supabase Auth (URL Configuration, Email provider, шаблоны писем) и Gmail SMTP (App Password)
-  - [ ] Вручную: создать сервис на Render через Blueprint, заполнить переменные `sync: false` и синхронизировать `APP_BASE_URL` с URL в Supabase
-  - [ ] Вручную: пройти проверку вживую на продакшен-адресе по чек-листу из `docs/deploy.md`
+- [x] 10. Docker и выпуск: Docker-образ, Render, Supabase, письма через Gmail
