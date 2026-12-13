@@ -46,7 +46,12 @@ Supabase Auth хранит пароли и шлёт письма. Наш сер�
 
 ## Чат
 Агент с тремя инструментами — `search_documents`, `get_file_structure` (листы, столбцы, число строк, примеры и частые значения) и `query_table` (фильтрация и подсчёт строк по столбцам и значениям с привязкой к `chunk_id`) — до 6 шагов инструментов за ответ и минимумом 3 разных поисков до отказа; ответ потоком SSE, ссылки проверяет сервер.
+- Пакет `app/services/chat/` разбит по задачам: `types.py` (константы, ошибки, датаклассы), `prompts.py` (схемы инструментов и промпты), `rendering.py` (проверка цитат и HTML ответа), `tools.py` (выполнение и форматирование инструментов), `sse.py` (SSE и отмена при разрыве), `service.py` (`ChatService`), реэкспорт публичных имён в `__init__.py`.
 
+## Клиентский JavaScript
+Обычный JavaScript без сборщика. Для крупных разделов используются нативные ES-модули (`<script type="module">`, совместимы с `script-src 'self'`):
+- Чат: точка входа `app/static/js/chat.js` и подмодули `app/static/js/chat/` (`utils.js`, `rename.js`, `render.js`, `stream.js`).
+- Файлы: точка входа `app/static/js/files.js` и подмодули `app/static/js/files/` (`utils.js`, `menu.js`, `dialogs.js`, `collections.js`, `upload.js`).
 
 ## Защита
 - **Ограничения частоты (`app/core/rate_limit.py`):** скользящее окно в памяти процесса (вход 5/мин на IP+email и 20/мин на IP, регистрация 3/мин на IP, сброс пароля 3/ч на email, загрузка файлов 30/мин на пользователя); `X-Forwarded-For` учитывается только при `TRUST_PROXY=true`.
