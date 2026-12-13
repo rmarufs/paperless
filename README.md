@@ -9,7 +9,7 @@ A personal document workspace with search and chat. Upload files, ask questions,
 - **7 formats:** PDF, DOC, DOCX, TXT, XLS, XLSX, CSV. Originals aren't stored, only cleaned Markdown and addressable chunks.
 - **Collections & search:** fuzzy title search (`pg_trgm`) and full-text search (Russian, English, simple).
 - **Viewer:** table of contents, PDF pages, Excel sheets, quote highlighting.
-- **Cited chat:** up to 3 searches per answer, SSE streaming, server-side citation checks.
+- **Cited chat:** up to 6 tool steps per answer (search, file outline, table filter), SSE streaming, server-side citation checks.
 - **UI & security:** RU/EN, light/dark (OLED)/system themes, responsive layout, RLS data isolation, CSRF, CSP, rate limiting.
 
 ## Stack
