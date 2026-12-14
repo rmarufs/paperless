@@ -7,6 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.auth import AuthenticatedUser, current_user, get_active_settings
 from app.core.i18n import resolve_lang
+from app.core.rate_limit import (
+    InMemoryRateLimiter,
+    get_rate_limiter,
+    guest_chat_rate_limit_rules,
+)
 from app.db.session import get_db_session
 from app.integrations.llm import LLMProvider
 from app.schemas.chats import (
@@ -65,11 +70,13 @@ def get_session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
 
 @router.get("", response_model=ChatListResponse)
 async def list_chats(
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(current_user)],
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     chat_service: Annotated[ChatService, Depends(get_chat_service)],
     collection_id: Annotated[UUID | None, Query()] = None,
 ) -> ChatListResponse:
+    active_settings = get_active_settings(request)
     chats, summaries, total_all = await chat_service.list_chats_with_summary(
         db_session,
         user.user_id,
@@ -92,7 +99,7 @@ async def list_chats(
         items=items,
         total=len(items),
         total_all=total_all,
-        limit=MAX_CHATS_PER_USER,
+        limit=active_settings.GUEST_MAX_CHATS if user.is_guest else MAX_CHATS_PER_USER,
     )
 
 
@@ -107,13 +114,19 @@ async def get_chat_quota(
     quota = await chat_service.get_quota(
         db_session,
         user.user_id,
-        daily_limit=active_settings.CHAT_DAILY_LIMIT,
+        daily_limit=(
+            active_settings.GUEST_CHAT_QUESTIONS_PER_SESSION
+            if user.is_guest
+            else active_settings.CHAT_DAILY_LIMIT
+        ),
+        is_guest=user.is_guest,
     )
     return ChatQuotaResponse(
         used=quota.used,
         limit=quota.limit,
         resets_at=quota.resets_at,
         free_tier=True,
+        is_guest=quota.is_guest,
     )
 
 
@@ -126,6 +139,7 @@ async def send_chat_message(
     chat_service: Annotated[ChatService, Depends(get_chat_service)],
     llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
     chat_guard: Annotated[ChatConcurrencyGuard, Depends(get_chat_guard)],
+    rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
     session_factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
 ) -> StreamingResponse:
     if not chat_guard.try_acquire(user.user_id):
@@ -135,12 +149,30 @@ async def send_chat_message(
     lang = resolve_lang(request.cookies.get("lang"))
 
     try:
+        if user.is_guest:
+            rate_limiter.enforce(
+                guest_chat_rate_limit_rules(
+                    user.user_id,
+                    limit=active_settings.GUEST_CHAT_RATE_LIMIT,
+                    window_seconds=active_settings.GUEST_CHAT_RATE_WINDOW_SECONDS,
+                ),
+                i18n_key="chat.error.guest_rate_limit",
+            )
         prepared = await chat_service.prepare_turn(
             db_session,
             user.user_id,
             chat_id=payload.chat_id,
             text=payload.text,
-            daily_limit=active_settings.CHAT_DAILY_LIMIT,
+            daily_limit=(
+                active_settings.GUEST_CHAT_QUESTIONS_PER_SESSION
+                if user.is_guest
+                else active_settings.CHAT_DAILY_LIMIT
+            ),
+            is_guest=user.is_guest,
+            max_chats=(active_settings.GUEST_MAX_CHATS if user.is_guest else MAX_CHATS_PER_USER),
+            guest_daily_global_limit=(
+                active_settings.GUEST_DAILY_QUESTIONS_LIMIT if user.is_guest else None
+            ),
         )
     except Exception:
         chat_guard.release(user.user_id)

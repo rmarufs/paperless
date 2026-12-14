@@ -816,6 +816,28 @@ body.chat-page nav.nav {
   outline: none;
 }
 
+.btn-register-cta {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn-register-cta:hover,
+.btn-register-cta:focus-visible {
+  background: var(--accent);
+  color: var(--accent-ink);
+  outline: none;
+}
+
 /* Composer */
 .chat-ask {
   flex-shrink: 0;

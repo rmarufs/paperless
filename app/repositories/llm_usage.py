@@ -34,6 +34,15 @@ class LLMUsageRepository:
         result = await session.execute(stmt)
         return int(result.scalar_one())
 
+    async def count_total_by_user(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> int:
+        stmt = select(func.count(LLMUsage.id)).where(LLMUsage.user_id == user_id)
+        result = await session.execute(stmt)
+        return int(result.scalar_one())
+
     async def create(
         self,
         session: AsyncSession,

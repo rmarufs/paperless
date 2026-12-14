@@ -352,7 +352,14 @@ export function createChatRenderer(ctx) {
     state.lastFailedTurn = null;
   }
 
-  function renderErrorBlock(turnEl, userBubbleEl, questionText, messageText, canRetry) {
+  function renderErrorBlock(
+    turnEl,
+    userBubbleEl,
+    questionText,
+    messageText,
+    canRetry,
+    showRegister
+  ) {
     turnEl.textContent = "";
     var errEl = document.createElement("div");
     errEl.className = "chat-err";
@@ -362,6 +369,14 @@ export function createChatRenderer(ctx) {
     pEl.className = "chat-err-text";
     pEl.textContent = messageText;
     errEl.appendChild(pEl);
+
+    if (showRegister) {
+      var registerLink = document.createElement("a");
+      registerLink.href = "/register";
+      registerLink.className = "btn-register-cta";
+      registerLink.textContent = tr("chat.btn.register");
+      errEl.appendChild(registerLink);
+    }
 
     if (canRetry) {
       var retryBtn = document.createElement("button");

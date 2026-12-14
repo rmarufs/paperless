@@ -13,6 +13,14 @@ export function createUploadController(ctx) {
   var syncPolling = ctx.syncPolling;
   var fetchCollections = ctx.fetchCollections;
 
+  function isGuestUser() {
+    return Boolean(document.body && document.body.getAttribute("data-guest") === "true");
+  }
+
+  function isGuestLimitCode(code) {
+    return code === "guest_file_limit_exceeded" || code === "guest_file_too_large";
+  }
+
   async function handleUploadFiles(fileList) {
     if (!fileList || fileList.length === 0) {
       return;
@@ -20,14 +28,19 @@ export function createUploadController(ctx) {
     hideAlert();
     var filesToUpload = Array.prototype.slice.call(fileList);
     var errors = [];
+    var showRegister = false;
     var anyUploaded = false;
     var targetCollectionId = state.activeCollectionId;
+    var guest = isGuestUser();
 
     for (var i = 0; i < filesToUpload.length; i += 1) {
       var file = filesToUpload[i];
-      var clientError = validateClientFile(file, maxFileSizeBytes, t);
+      var clientError = validateClientFile(file, maxFileSizeBytes, t, guest);
       if (clientError) {
-        errors.push(clientError);
+        errors.push(clientError.message);
+        if (clientError.showRegister) {
+          showRegister = true;
+        }
         continue;
       }
 
@@ -43,6 +56,10 @@ export function createUploadController(ctx) {
           body: formData,
         });
         if (!res.ok || !res.data) {
+          var errCode = res.data && res.data.code ? res.data.code : "";
+          if (isGuestLimitCode(errCode)) {
+            showRegister = true;
+          }
           errors.push((res.data && res.data.detail) || t("files.error.network"));
           continue;
         }
@@ -84,7 +101,7 @@ export function createUploadController(ctx) {
     }
 
     if (errors.length > 0) {
-      showAlert(errors.join(" "));
+      showAlert(errors.join(" "), { showRegister: showRegister });
     }
     if (anyUploaded) {
       fetchCollections();
@@ -107,9 +124,9 @@ export function createUploadController(ctx) {
       return;
     }
     hideAlert();
-    var clientError = validateClientFile(file, maxFileSizeBytes, t);
+    var clientError = validateClientFile(file, maxFileSizeBytes, t, isGuestUser());
     if (clientError) {
-      showAlert(clientError);
+      showAlert(clientError.message, { showRegister: clientError.showRegister });
       return;
     }
 
@@ -125,7 +142,10 @@ export function createUploadController(ctx) {
         }
       );
       if (!res.ok || !res.data) {
-        showAlert((res.data && res.data.detail) || t("files.error.network"));
+        var replaceCode = res.data && res.data.code ? res.data.code : "";
+        showAlert((res.data && res.data.detail) || t("files.error.network"), {
+          showRegister: isGuestLimitCode(replaceCode),
+        });
         return;
       }
       for (var i = 0; i < state.files.length; i += 1) {

@@ -43,7 +43,7 @@
 
     <div class="files-meta-row">
       <span class="files-counter" id="files-counter" aria-live="polite">
-        {{ t("files.counter").replace("{used}", "0").replace("{limit}", "100") }}
+        {{ t("files.counter").replace("{used}", "0").replace("{limit}", max_files_limit|string) }}
       </span>
       <button
         type="button"
@@ -56,12 +56,13 @@
 
     <div class="upl">
       <button type="button" class="btn soft" id="files-upload-btn">{{ t("files.upload.btn") }}</button>
-      <p class="hint">{{ t("files.upload.hint") }}</p>
+      <p class="hint">{{ t("files.upload.hint").replace("{max_mb}", max_file_size_mb|string) }}</p>
     </div>
   </div>
 
   <div id="files-alert" class="files-alert" role="alert" hidden>
     <span id="files-alert-text" class="files-alert-text"></span>
+    <a id="files-alert-cta" class="alert-register-link" href="/register" hidden>{{ t("guest.cta.register") }}</a>
     <button
       type="button"
       id="files-alert-dismiss"

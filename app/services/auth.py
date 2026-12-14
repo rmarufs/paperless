@@ -1,10 +1,13 @@
 import logging
+import math
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.i18n import SupportedLang, SupportedTheme
+from app.core.rate_limit import RateLimitExceededError
 from app.db.models.profile import Profile
 from app.db.session import set_rls_user
 from app.integrations.auth.types import (
@@ -17,6 +20,7 @@ from app.integrations.auth.types import (
     VerifyLinkType,
 )
 from app.repositories.collections import DEFAULT_COLLECTION_NAME, CollectionRepository
+from app.repositories.guests import GuestSignupRepository
 from app.repositories.profiles import ProfileRepository
 from app.schemas.auth import (
     ForgotPasswordRequest,
@@ -30,8 +34,13 @@ logger = logging.getLogger(__name__)
 
 _profile_repo = ProfileRepository()
 _collection_repo = CollectionRepository()
+_guest_signup_repo = GuestSignupRepository()
 
 GUEST_LAST_SEEN_MIN_INTERVAL = timedelta(minutes=10)
+GUEST_SIGNUP_RETENTION = timedelta(hours=24)
+GUEST_SIGNUP_CLEANUP_BATCH = 500
+_GUEST_SIGNUP_CLEANUP_INTERVAL_SECONDS = 900.0
+_last_signup_cleanup_ts: float = 0.0
 
 
 async def touch_guest_last_seen(
@@ -144,7 +153,65 @@ class AuthService:
         *,
         language: SupportedLang,
         theme: SupportedTheme,
+        ip_hash: str | None = None,
+        max_per_hour: int | None = None,
+        max_per_day: int | None = None,
     ) -> tuple[AuthSession, Profile]:
+        global _last_signup_cleanup_ts
+
+        if ip_hash is not None and (max_per_hour is not None or max_per_day is not None):
+            now = datetime.now(UTC)
+            await _guest_signup_repo.lock_ip_hash(session, ip_hash)
+            if max_per_hour is not None:
+                hour_cutoff = now - timedelta(hours=1)
+                hour_count = await _guest_signup_repo.count_since(
+                    session,
+                    ip_hash,
+                    since=hour_cutoff,
+                )
+                if hour_count >= max_per_hour:
+                    oldest = await _guest_signup_repo.oldest_since(
+                        session,
+                        ip_hash,
+                        since=hour_cutoff,
+                    )
+                    retry_after = (
+                        max(1, math.ceil((oldest + timedelta(hours=1) - now).total_seconds()))
+                        if oldest is not None
+                        else 3600
+                    )
+                    await session.rollback()
+                    raise RateLimitExceededError(
+                        min(retry_after, 3600),
+                        i18n_key="guest.error.signup_rate_limit",
+                    )
+
+            if max_per_day is not None:
+                day_cutoff = now - timedelta(hours=24)
+                day_count = await _guest_signup_repo.count_since(
+                    session,
+                    ip_hash,
+                    since=day_cutoff,
+                )
+                if day_count >= max_per_day:
+                    oldest = await _guest_signup_repo.oldest_since(
+                        session,
+                        ip_hash,
+                        since=day_cutoff,
+                    )
+                    retry_after = (
+                        max(1, math.ceil((oldest + timedelta(hours=24) - now).total_seconds()))
+                        if oldest is not None
+                        else 86400
+                    )
+                    await session.rollback()
+                    raise RateLimitExceededError(
+                        min(retry_after, 86400),
+                        i18n_key="guest.error.signup_rate_limit",
+                    )
+            # Release DB transaction before external auth provider call.
+            await session.commit()
+
         auth_session = await self._auth.sign_in_anonymous()
         profile = await ensure_user_initialized(
             session,
@@ -152,6 +219,22 @@ class AuthService:
             language=language,
             theme=theme,
         )
+
+        if ip_hash is not None:
+            await _guest_signup_repo.create(session, ip_hash)
+            now_mono = time.monotonic()
+            if (
+                _last_signup_cleanup_ts == 0.0
+                or now_mono - _last_signup_cleanup_ts >= _GUEST_SIGNUP_CLEANUP_INTERVAL_SECONDS
+            ):
+                _last_signup_cleanup_ts = now_mono
+                await _guest_signup_repo.delete_older_than(
+                    session,
+                    cutoff=datetime.now(UTC) - GUEST_SIGNUP_RETENTION,
+                    batch_limit=GUEST_SIGNUP_CLEANUP_BATCH,
+                )
+            await session.commit()
+
         return auth_session, profile
 
     async def logout(self, access_token: str | None) -> None:

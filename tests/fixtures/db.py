@@ -1,3 +1,4 @@
+import os
 import socket
 import threading
 import time
@@ -33,6 +34,53 @@ from app.main import create_app
 type PlaywrightRunner = Callable[[Callable[[Page], None]], None]
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Canonical test defaults that override developer .env values during pytest runs.
+_TEST_ENV_DEFAULTS: dict[str, tuple[str, Any]] = {
+    "AUTH_PROVIDER": ("fake", "fake"),
+    "LLM_PROVIDER": ("fake", "fake"),
+    "GUEST_MODE_ENABLED": ("false", False),
+    "GUEST_MAX_FILES": ("5", 5),
+    "GUEST_MAX_FILE_SIZE_BYTES": (str(3 * 1024 * 1024), 3 * 1024 * 1024),
+    "GUEST_CHAT_QUESTIONS_PER_SESSION": ("10", 10),
+    "GUEST_MAX_CHATS": ("3", 3),
+    "GUEST_TTL_DAYS": ("7", 7),
+    "GUEST_DAILY_QUESTIONS_LIMIT": ("200", 200),
+    "GUEST_SIGNUPS_PER_IP_PER_HOUR": ("3", 3),
+    "GUEST_SIGNUPS_PER_IP_PER_DAY": ("10", 10),
+    "GUEST_UPLOAD_RATE_LIMIT": ("5", 5),
+    "GUEST_UPLOAD_RATE_WINDOW_SECONDS": ("60", 60),
+    "GUEST_CHAT_RATE_LIMIT": ("4", 4),
+    "GUEST_CHAT_RATE_WINDOW_SECONDS": ("60", 60),
+    "GUEST_IP_HASH_SALT": ("", ""),
+}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_test_settings() -> Iterator[None]:
+    """Keep tests independent of developer .env (GUEST_*, AUTH_PROVIDER, LLM_PROVIDER).
+
+    Setting os.environ overrides .env for any subsequent get_settings() / Settings() calls,
+    while mutating the already-imported ``settings`` singleton resets values read on import.
+    Tests that need guest mode enabled opt in explicitly via ``custom_settings`` or kwargs.
+    """
+    prev_env: dict[str, str | None] = {}
+    prev_settings: dict[str, Any] = {}
+    for key, (env_val, attr_val) in _TEST_ENV_DEFAULTS.items():
+        prev_env[key] = os.environ.get(key)
+        os.environ[key] = env_val
+        prev_settings[key] = getattr(settings, key)
+        setattr(settings, key, attr_val)
+    try:
+        yield
+    finally:
+        for key, old_env in prev_env.items():
+            if old_env is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_env
+        for key, old_val in prev_settings.items():
+            setattr(settings, key, old_val)
 
 
 def assert_test_database_url(database_url: str, *, label: str = "database") -> None:
@@ -144,7 +192,8 @@ async def _truncate_all_app_tables(owner_url: str) -> None:
                     "app.files, "
                     "app.collections, "
                     "app.profiles, "
-                    "app.guest_signups "
+                    "app.guest_signups, "
+                    "app.guest_daily_usage "
                     "CASCADE"
                 )
             )
@@ -243,7 +292,11 @@ def _live_server_bundle(
         fake_llm_mode="search",
     )
     application.state.custom_settings = settings.model_copy(
-        update={"APP_BASE_URL": base_url, "FAKE_LLM_MODE": "search"},
+        update={
+            "APP_BASE_URL": base_url,
+            "FAKE_LLM_MODE": "search",
+            "GUEST_MODE_ENABLED": False,
+        },
     )
     fake_auth.seed_confirmed_user(
         email="e2e@example.com",

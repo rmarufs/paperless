@@ -30,6 +30,7 @@ export function createHomeUploadController(ctx) {
     var uploadedAny = false;
     var uploadedIds = [];
 
+    var isGuest = Boolean(document.body && document.body.getAttribute("data-guest") === "true");
     files.forEach(function (file) {
       chain = chain.then(function () {
         var ext = getFileExtension(file.name);
@@ -38,7 +39,14 @@ export function createHomeUploadController(ctx) {
           return;
         }
         if (file.size > maxBytes) {
-          showAlert(tr("ingestion.error.file_too_large"));
+          if (isGuest) {
+            var maxMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+            showAlert(tr("files.error.guest_file_too_large", { max_mb: maxMb }), {
+              showRegister: true,
+            });
+          } else {
+            showAlert(tr("ingestion.error.file_too_large"));
+          }
           return;
         }
 
@@ -71,7 +79,13 @@ export function createHomeUploadController(ctx) {
                   return {};
                 })
                 .then(function (body) {
-                  showAlert((body && body.detail) || tr("files.error.network"));
+                  var errCode = body && body.code ? body.code : "";
+                  var isGuestLimit =
+                    errCode === "guest_file_limit_exceeded" ||
+                    errCode === "guest_file_too_large";
+                  showAlert((body && body.detail) || tr("files.error.network"), {
+                    showRegister: isGuestLimit,
+                  });
                 });
             }
             uploadedAny = true;

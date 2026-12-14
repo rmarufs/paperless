@@ -174,14 +174,17 @@ async def test_migrations_upgrade_downgrade_upgrade() -> None:
                 "message_citations",
                 "llm_usage",
                 "guest_signups",
+                "guest_daily_usage",
             }
     finally:
         await owner_engine.dispose()
 
 
-# guest_signups intentionally has no RLS: it stores only a salted IP hash and a timestamp,
-# has no user_id, and is written before any user exists (guest creation rate limit).
-_TABLES_WITHOUT_RLS = frozenset({"guest_signups"})
+# These tables intentionally have no RLS:
+# - guest_signups: stores only a salted IP hash and timestamp before any user exists.
+# - guest_daily_usage: stores only an aggregate per-UTC-day counter across all guests,
+#   with no user_id and no user data.
+_TABLES_WITHOUT_RLS = frozenset({"guest_signups", "guest_daily_usage"})
 
 
 async def test_all_app_tables_have_forced_rls_except_explicit_exceptions(

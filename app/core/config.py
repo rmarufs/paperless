@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     GUEST_DAILY_QUESTIONS_LIMIT: int = 200
     GUEST_SIGNUPS_PER_IP_PER_HOUR: int = 3
     GUEST_SIGNUPS_PER_IP_PER_DAY: int = 10
+    GUEST_UPLOAD_RATE_LIMIT: int = 5
+    GUEST_UPLOAD_RATE_WINDOW_SECONDS: int = 60
+    GUEST_CHAT_RATE_LIMIT: int = 4
+    GUEST_CHAT_RATE_WINDOW_SECONDS: int = 60
     GUEST_IP_HASH_SALT: str = ""
 
     @property
@@ -128,6 +132,10 @@ class Settings(BaseSettings):
             "GUEST_DAILY_QUESTIONS_LIMIT": self.GUEST_DAILY_QUESTIONS_LIMIT,
             "GUEST_SIGNUPS_PER_IP_PER_HOUR": self.GUEST_SIGNUPS_PER_IP_PER_HOUR,
             "GUEST_SIGNUPS_PER_IP_PER_DAY": self.GUEST_SIGNUPS_PER_IP_PER_DAY,
+            "GUEST_UPLOAD_RATE_LIMIT": self.GUEST_UPLOAD_RATE_LIMIT,
+            "GUEST_UPLOAD_RATE_WINDOW_SECONDS": self.GUEST_UPLOAD_RATE_WINDOW_SECONDS,
+            "GUEST_CHAT_RATE_LIMIT": self.GUEST_CHAT_RATE_LIMIT,
+            "GUEST_CHAT_RATE_WINDOW_SECONDS": self.GUEST_CHAT_RATE_WINDOW_SECONDS,
         }
         for name, value in limits.items():
             if value < 1:

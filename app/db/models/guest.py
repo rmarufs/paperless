@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Text, func, text
+from sqlalchemy import CheckConstraint, Date, DateTime, Index, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,4 +30,25 @@ class GuestSignup(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+    )
+
+
+class GuestDailyUsage(Base):
+    """Global daily counter of guest chat questions (UTC date, no user data, no RLS)."""
+
+    __tablename__ = "guest_daily_usage"
+    __table_args__ = (
+        CheckConstraint(
+            "questions_count >= 0",
+            name="ck_guest_daily_usage_questions_count",
+        ),
+        {"schema": APP_SCHEMA},
+    )
+
+    usage_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    questions_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
     )

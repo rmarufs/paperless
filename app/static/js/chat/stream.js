@@ -315,10 +315,24 @@ export function createChatStreamer(ctx) {
                   : resp.status === 409
                   ? tr("chat.error.chat_in_progress")
                   : tr("chat.error.unavailable"));
-              var canRetry = resp.status !== 429 && code !== "daily_limit_exceeded";
+              var isGuestLimit =
+                code === "guest_session_limit_exceeded" ||
+                code === "guest_daily_limit_exceeded" ||
+                code === "guest_chat_limit_exceeded";
+              var canRetry =
+                resp.status !== 429 &&
+                code !== "daily_limit_exceeded" &&
+                !isGuestLimit;
               hadError = true;
               clearCursorAndRaf();
-              renderer.renderErrorBlock(turnEl, userBubbleEl, text, detail, canRetry);
+              renderer.renderErrorBlock(
+                turnEl,
+                userBubbleEl,
+                text,
+                detail,
+                canRetry,
+                isGuestLimit
+              );
               return null;
             });
         }
@@ -396,8 +410,19 @@ export function createChatStreamer(ctx) {
             clearCursorAndRaf();
             var errCode = payload.code || "";
             var errDetail = payload.detail || tr("chat.error.unavailable");
-            var allowRetry = errCode !== "daily_limit_exceeded";
-            renderer.renderErrorBlock(turnEl, userBubbleEl, text, errDetail, allowRetry);
+            var isGuestErr =
+              errCode === "guest_session_limit_exceeded" ||
+              errCode === "guest_daily_limit_exceeded" ||
+              errCode === "guest_chat_limit_exceeded";
+            var allowRetry = errCode !== "daily_limit_exceeded" && !isGuestErr;
+            renderer.renderErrorBlock(
+              turnEl,
+              userBubbleEl,
+              text,
+              errDetail,
+              allowRetry,
+              isGuestErr
+            );
           }
         }
 

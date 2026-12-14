@@ -62,5 +62,6 @@ class ChatDetailResponse(BaseModel):
 class ChatQuotaResponse(BaseModel):
     used: int
     limit: int
-    resets_at: datetime
+    resets_at: datetime | None = None
     free_tier: bool = True
+    is_guest: bool = False

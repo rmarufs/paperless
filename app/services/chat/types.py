@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -22,6 +22,9 @@ class ChatErrorCode(StrEnum):
     MESSAGE_INVALID = "message_invalid"
     TITLE_INVALID = "title_invalid"
     DAILY_LIMIT_EXCEEDED = "daily_limit_exceeded"
+    GUEST_SESSION_LIMIT_EXCEEDED = "guest_session_limit_exceeded"
+    GUEST_DAILY_LIMIT_EXCEEDED = "guest_daily_limit_exceeded"
+    GUEST_CHAT_LIMIT_EXCEEDED = "guest_chat_limit_exceeded"
     CHAT_IN_PROGRESS = "chat_in_progress"
     MODELS_OVERLOADED = "models_overloaded"
     STREAM_INTERRUPTED = "stream_interrupted"
@@ -34,11 +37,14 @@ class ChatServiceError(Exception):
         code: ChatErrorCode,
         status_code: int,
         detail: str = "",
+        *,
+        i18n_params: dict[str, int | str] | None = None,
     ) -> None:
         super().__init__(detail or str(code))
         self.code = code
         self.status_code = status_code
         self.detail = detail
+        self.i18n_params: dict[str, int | str] = dict(i18n_params) if i18n_params else {}
 
     @property
     def i18n_key(self) -> str:
@@ -75,7 +81,8 @@ class VerifiedCitation:
 class ChatQuotaInfo:
     used: int
     limit: int
-    resets_at: datetime
+    resets_at: datetime | None
+    is_guest: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,3 +93,5 @@ class PreparedTurn:
     user_message_id: UUID
     user_text: str
     history: list[dict[str, str]]
+    is_guest: bool = False
+    guest_usage_date: date | None = None

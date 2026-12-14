@@ -193,6 +193,10 @@ def test_guest_settings_defaults_keep_guest_mode_disabled() -> None:
     assert cfg.GUEST_DAILY_QUESTIONS_LIMIT == 200
     assert cfg.GUEST_SIGNUPS_PER_IP_PER_HOUR == 3
     assert cfg.GUEST_SIGNUPS_PER_IP_PER_DAY == 10
+    assert cfg.GUEST_UPLOAD_RATE_LIMIT == 5
+    assert cfg.GUEST_UPLOAD_RATE_WINDOW_SECONDS == 60
+    assert cfg.GUEST_CHAT_RATE_LIMIT == 4
+    assert cfg.GUEST_CHAT_RATE_WINDOW_SECONDS == 60
     assert cfg.GUEST_IP_HASH_SALT == ""
 
 
@@ -256,6 +260,10 @@ def test_development_guest_mode_does_not_require_salt() -> None:
         "GUEST_DAILY_QUESTIONS_LIMIT",
         "GUEST_SIGNUPS_PER_IP_PER_HOUR",
         "GUEST_SIGNUPS_PER_IP_PER_DAY",
+        "GUEST_UPLOAD_RATE_LIMIT",
+        "GUEST_UPLOAD_RATE_WINDOW_SECONDS",
+        "GUEST_CHAT_RATE_LIMIT",
+        "GUEST_CHAT_RATE_WINDOW_SECONDS",
     ],
 )
 @pytest.mark.parametrize("value", [0, -1])
@@ -278,3 +286,16 @@ def test_enabled_guest_mode_file_size_must_not_exceed_global_limit() -> None:
             MAX_FILE_SIZE_BYTES=1024 * 1024,
             GUEST_MAX_FILE_SIZE_BYTES=2 * 1024 * 1024,
         )
+
+
+def test_pytest_session_isolates_guest_and_provider_settings_from_dotenv() -> None:
+    from app.core.config import get_settings, settings
+
+    assert settings.GUEST_MODE_ENABLED is False
+    assert settings.AUTH_PROVIDER == "fake"
+    assert settings.GUEST_MAX_FILES == 5
+
+    fresh = get_settings()
+    assert fresh.GUEST_MODE_ENABLED is False
+    assert fresh.AUTH_PROVIDER == "fake"
+    assert fresh.GUEST_MAX_FILES == 5

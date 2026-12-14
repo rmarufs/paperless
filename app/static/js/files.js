@@ -60,6 +60,7 @@ function initFilesPage() {
   var replaceInput = document.getElementById("files-replace-input");
   var alertEl = document.getElementById("files-alert");
   var alertTextEl = document.getElementById("files-alert-text");
+  var alertCtaEl = document.getElementById("files-alert-cta");
   var alertDismissBtn = document.getElementById("files-alert-dismiss");
   var listCardEl = document.getElementById("files-list");
   var listBodyEl = document.getElementById("files-list-body");
@@ -99,11 +100,14 @@ function initFilesPage() {
     dialogReturnFocus: null,
   };
 
-  function showAlert(message) {
+  function showAlert(message, options) {
     if (!alertEl || !alertTextEl) {
       return;
     }
     alertTextEl.textContent = message;
+    if (alertCtaEl) {
+      alertCtaEl.hidden = !(options && options.showRegister);
+    }
     alertEl.hidden = false;
   }
 
@@ -112,6 +116,9 @@ function initFilesPage() {
       return;
     }
     alertTextEl.textContent = "";
+    if (alertCtaEl) {
+      alertCtaEl.hidden = true;
+    }
     alertEl.hidden = true;
   }
 

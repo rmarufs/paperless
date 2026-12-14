@@ -204,11 +204,14 @@ def create_app(
         exc: ChatServiceError,
     ) -> JSONResponse:
         lang = resolve_lang(request.cookies.get("lang"))
+        detail = t(exc.i18n_key, lang)
+        for key, value in exc.i18n_params.items():
+            detail = detail.replace(f"{{{key}}}", str(value))
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "code": str(exc.code),
-                "detail": t(exc.i18n_key, lang),
+                "detail": detail,
             },
         )
 
@@ -232,11 +235,14 @@ def create_app(
         exc: FileServiceError,
     ) -> JSONResponse:
         lang = resolve_lang(request.cookies.get("lang"))
+        detail = t(exc.i18n_key, lang)
+        for key, value in exc.i18n_params.items():
+            detail = detail.replace(f"{{{key}}}", str(value))
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "code": str(exc.code),
-                "detail": t(exc.i18n_key, lang),
+                "detail": detail,
             },
         )
 

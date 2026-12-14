@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +28,7 @@ from app.repositories.chats import (
 )
 from app.repositories.file_contents import FileContentRepository
 from app.repositories.files import FileRepository
+from app.repositories.guests import GuestDailyUsageRepository
 from app.repositories.llm_usage import LLMUsageRepository
 from app.schemas.search import SearchHit
 from app.services.chat.prompts import (
@@ -53,6 +54,7 @@ from app.services.chat.tools import (
 from app.services.chat.types import (
     HISTORY_CONTEXT_LIMIT,
     MAX_CHAT_TITLE_LENGTH,
+    MAX_CHATS_PER_USER,
     MAX_PREMATURE_REFUSAL_NUDGES,
     MAX_QUESTION_LENGTH,
     MAX_TOOL_CALLS_PER_ANSWER,
@@ -72,6 +74,7 @@ _chat_repo = ChatRepository()
 _content_repo = FileContentRepository()
 _file_repo = FileRepository()
 _usage_repo = LLMUsageRepository()
+_guest_daily_repo = GuestDailyUsageRepository()
 
 
 def _utc_day_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
@@ -203,8 +206,17 @@ class ChatService:
         user_id: UUID,
         *,
         daily_limit: int,
+        is_guest: bool = False,
     ) -> ChatQuotaInfo:
         await set_rls_user(session, user_id)
+        if is_guest:
+            used_total = await _usage_repo.count_total_by_user(session, user_id)
+            return ChatQuotaInfo(
+                used=used_total,
+                limit=daily_limit,
+                resets_at=None,
+                is_guest=True,
+            )
         day_start, day_end = _utc_day_bounds()
         used = await _usage_repo.count_in_window(
             session,
@@ -212,7 +224,7 @@ class ChatService:
             window_start=day_start,
             window_end=day_end,
         )
-        return ChatQuotaInfo(used=used, limit=daily_limit, resets_at=day_end)
+        return ChatQuotaInfo(used=used, limit=daily_limit, resets_at=day_end, is_guest=False)
 
     async def prepare_turn(
         self,
@@ -222,6 +234,9 @@ class ChatService:
         chat_id: UUID | None,
         text: str,
         daily_limit: int,
+        is_guest: bool = False,
+        max_chats: int = MAX_CHATS_PER_USER,
+        guest_daily_global_limit: int | None = None,
     ) -> PreparedTurn:
         cleaned = text.strip()
         if not cleaned or len(cleaned) > MAX_QUESTION_LENGTH:
@@ -230,15 +245,42 @@ class ChatService:
         await set_rls_user(session, user_id)
         await _usage_repo.lock_user_quota(session, user_id)
 
-        day_start, day_end = _utc_day_bounds()
-        used_today = await _usage_repo.count_in_window(
-            session,
-            user_id,
-            window_start=day_start,
-            window_end=day_end,
-        )
-        if used_today >= daily_limit:
-            raise ChatServiceError(ChatErrorCode.DAILY_LIMIT_EXCEEDED, 429)
+        guest_usage_date: date | None = None
+        if is_guest:
+            used_total = await _usage_repo.count_total_by_user(session, user_id)
+            if used_total >= daily_limit:
+                raise ChatServiceError(
+                    ChatErrorCode.GUEST_SESSION_LIMIT_EXCEEDED,
+                    429,
+                    i18n_params={"limit": daily_limit},
+                )
+            if chat_id is None:
+                chats_count = await _chat_repo.count_by_user(session, user_id)
+                if chats_count >= max_chats:
+                    raise ChatServiceError(
+                        ChatErrorCode.GUEST_CHAT_LIMIT_EXCEEDED,
+                        409,
+                        i18n_params={"limit": max_chats},
+                    )
+            if guest_daily_global_limit is not None:
+                guest_usage_date = datetime.now(UTC).date()
+                reserved = await _guest_daily_repo.reserve_slot(
+                    session,
+                    guest_usage_date,
+                    limit=guest_daily_global_limit,
+                )
+                if not reserved:
+                    raise ChatServiceError(ChatErrorCode.GUEST_DAILY_LIMIT_EXCEEDED, 429)
+        else:
+            day_start, day_end = _utc_day_bounds()
+            used_today = await _usage_repo.count_in_window(
+                session,
+                user_id,
+                window_start=day_start,
+                window_end=day_end,
+            )
+            if used_today >= daily_limit:
+                raise ChatServiceError(ChatErrorCode.DAILY_LIMIT_EXCEEDED, 429)
 
         is_new_chat = chat_id is None
         history_messages: list[Message] = []
@@ -274,6 +316,8 @@ class ChatService:
             user_message_id=user_msg.id,
             user_text=cleaned,
             history=history_dicts,
+            is_guest=is_guest,
+            guest_usage_date=guest_usage_date,
         )
 
     async def _rollback_unanswered_question(
@@ -294,6 +338,8 @@ class ChatService:
                     )
                     if remaining == 0:
                         await _chat_repo.delete_by_id(session, user_id, prepared.chat_id)
+                if prepared.is_guest and prepared.guest_usage_date is not None:
+                    await _guest_daily_repo.release_slot(session, prepared.guest_usage_date)
         except Exception:
             logger.exception(
                 "Failed to roll back unanswered user message for chat %s", prepared.chat_id

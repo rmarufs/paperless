@@ -16,6 +16,16 @@ class RecentFileRow:
 
 
 class FileRepository:
+    async def lock_user_files(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> None:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('app.files'), hashtext(:uid))"),
+            {"uid": str(user_id)},
+        )
+
     async def count_by_user(
         self,
         session: AsyncSession,

@@ -28,6 +28,8 @@ def guest_live_server_url(migrated_test_db: None) -> Iterator[str]:
             "APP_BASE_URL": base_url,
             "FAKE_LLM_MODE": "search",
             "GUEST_MODE_ENABLED": True,
+            "GUEST_SIGNUPS_PER_IP_PER_HOUR": 20,
+            "GUEST_SIGNUPS_PER_IP_PER_DAY": 50,
         },
     )
     config = uvicorn.Config(
@@ -168,5 +170,92 @@ def test_guest_welcome_login_upload_viewer_and_chat_e2e(
         )
         assert console_errors == []
         assert page_errors == []
+
+    run_in_playwright(_scenario)
+
+
+def _seed_guest_usage_rows(user_id: str, count: int) -> None:
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    async def _insert() -> None:
+        eng = create_async_engine(settings.TEST_MIGRATION_DATABASE_URL)
+        try:
+            async with eng.begin() as conn:
+                for _ in range(count):
+                    await conn.execute(
+                        text(
+                            "INSERT INTO app.llm_usage "
+                            "(user_id, message_id, model, prompt_tokens, completion_tokens, calls) "
+                            "VALUES (CAST(:uid AS uuid), NULL, 'fake/test-model', 10, 5, 1)"
+                        ),
+                        {"uid": user_id},
+                    )
+        finally:
+            await eng.dispose()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(asyncio.run, _insert()).result()
+
+
+def test_guest_question_limit_shows_remaining_and_register_cta(
+    run_in_playwright: PlaywrightRunner,
+    guest_live_server_url: str,
+) -> None:
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": 1440, "height": 900})
+
+        # Start a fresh guest session
+        page.goto(f"{guest_live_server_url}/", wait_until="networkidle")
+        page.click("#guest-start-btn")
+        page.locator("#home-page").wait_for(state="visible", timeout=10000)
+
+        # Fetch guest user_id via /auth/me
+        me_data = page.evaluate(
+            """async () => {
+                const resp = await fetch("/auth/me");
+                return await resp.json();
+            }"""
+        )
+        assert me_data["is_guest"] is True
+        guest_id = str(me_data["id"])
+
+        # Open /chat -> quota line shows guest remaining questions (NOT "на сегодня")
+        page.goto(f"{guest_live_server_url}/chat", wait_until="networkidle")
+        quota_el = page.locator("[data-chat-quota]")
+        quota_el.wait_for(state="visible", timeout=10000)
+        page.wait_for_function(
+            "() => (document.querySelector('[data-chat-quota]')?.textContent || '').includes('10')",
+            timeout=10000,
+        )
+        quota_text = quota_el.inner_text()
+        assert "10 вопросов" in quota_text
+        assert "на сегодня" not in quota_text
+
+        # Exhaust all 10 guest session questions
+        _seed_guest_usage_rows(guest_id, 10)
+        page.reload(wait_until="networkidle")
+        page.wait_for_function(
+            "() => (document.querySelector('[data-chat-quota]')?.textContent || '').includes('0')",
+            timeout=10000,
+        )
+
+        # Send 11th question -> clean limit message + "Зарегистрироваться" link, no retry button
+        page.fill("[data-chat-input]", "Ещё один вопрос сверх лимита")
+        page.click("[data-chat-send]")
+        err_box = page.locator("#chat-full-root .chat-err")
+        err_box.wait_for(state="visible", timeout=10000)
+        assert "Лимит гостевого режима" in err_box.inner_text()
+        assert err_box.locator(".btn-retry").count() == 0
+
+        cta = err_box.locator("a.btn-register-cta")
+        assert cta.is_visible()
+        assert cta.get_attribute("href") == "/register"
+        cta.click()
+        page.wait_for_url(f"{guest_live_server_url}/register")
+        assert page.locator("#register-form").is_visible()
 
     run_in_playwright(_scenario)

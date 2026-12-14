@@ -128,8 +128,14 @@ async def home_page(
     first_name = (
         "" if user.is_guest else await home_service.get_user_first_name(db_session, user.user_id)
     )
-    max_file_size_bytes = active_settings.MAX_FILE_SIZE_BYTES
+    max_file_size_bytes = (
+        active_settings.GUEST_MAX_FILE_SIZE_BYTES
+        if user.is_guest
+        else active_settings.MAX_FILE_SIZE_BYTES
+    )
     max_file_size_mb = max(1, round(max_file_size_bytes / (1024 * 1024)))
+    max_files_limit = active_settings.GUEST_MAX_FILES if user.is_guest else MAX_FILES_PER_USER
+    max_chats_limit = active_settings.GUEST_MAX_CHATS if user.is_guest else MAX_CHATS_PER_USER
     valid_collection_id = ""
     if collection_id:
         try:
@@ -142,8 +148,8 @@ async def home_page(
         "initialCollectionId": valid_collection_id,
         "maxFileSizeBytes": max_file_size_bytes,
         "maxFileSizeMb": max_file_size_mb,
-        "maxFilesLimit": MAX_FILES_PER_USER,
-        "maxChatsLimit": MAX_CHATS_PER_USER,
+        "maxFilesLimit": max_files_limit,
+        "maxChatsLimit": max_chats_limit,
     }
     context = _build_page_context(
         request,
@@ -153,7 +159,7 @@ async def home_page(
         extra={
             "first_name": first_name,
             "max_file_size_mb": max_file_size_mb,
-            "max_files_limit": MAX_FILES_PER_USER,
+            "max_files_limit": max_files_limit,
             "home_state": home_state,
             "home_i18n": _home_page_translations(lang),
         },
@@ -247,6 +253,13 @@ async def files_page(
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     lang = resolve_lang(request.cookies.get("lang"))
     active_settings = get_active_settings(request)
+    max_file_size_bytes = (
+        active_settings.GUEST_MAX_FILE_SIZE_BYTES
+        if user.is_guest
+        else active_settings.MAX_FILE_SIZE_BYTES
+    )
+    max_file_size_mb = max(1, round(max_file_size_bytes / (1024 * 1024)))
+    max_files_limit = active_settings.GUEST_MAX_FILES if user.is_guest else MAX_FILES_PER_USER
     context = _build_page_context(
         request,
         active_section="files",
@@ -254,7 +267,9 @@ async def files_page(
         is_guest=user.is_guest,
         extra={
             "files_i18n": _files_page_translations(lang),
-            "max_file_size_bytes": active_settings.MAX_FILE_SIZE_BYTES,
+            "max_file_size_bytes": max_file_size_bytes,
+            "max_file_size_mb": max_file_size_mb,
+            "max_files_limit": max_files_limit,
         },
     )
     return templates.TemplateResponse(request=request, name="files.html", context=context)
@@ -519,7 +534,7 @@ async def register_page(
     request: Request,
     user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
 ) -> Response:
-    if user is not None:
+    if user is not None and not user.is_guest:
         return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     context = _build_page_context(
         request,

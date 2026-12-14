@@ -130,18 +130,25 @@ export function createDotsIcon() {
   return svg;
 }
 
-export function validateClientFile(file, maxFileSizeBytes, t) {
+export function validateClientFile(file, maxFileSizeBytes, t, isGuest) {
   var name = String(file.name || "");
   var parts = name.split(".");
   var ext = parts.length > 1 ? parts[parts.length - 1].toLowerCase() : "";
   if (!ALLOWED_EXTS[ext]) {
-    return t("ingestion.error.unsupported_format");
+    return { message: t("ingestion.error.unsupported_format"), showRegister: false };
   }
   if (file.size > maxFileSizeBytes) {
-    return t("ingestion.error.file_too_large");
+    if (isGuest) {
+      var maxMb = Math.max(1, Math.round(maxFileSizeBytes / (1024 * 1024)));
+      return {
+        message: t("files.error.guest_file_too_large", { max_mb: maxMb }),
+        showRegister: true,
+      };
+    }
+    return { message: t("ingestion.error.file_too_large"), showRegister: false };
   }
   if (file.size === 0) {
-    return t("ingestion.error.no_text");
+    return { message: t("ingestion.error.no_text"), showRegister: false };
   }
   return null;
 }

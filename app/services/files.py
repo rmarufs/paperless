@@ -49,6 +49,8 @@ class FileErrorCode(StrEnum):
     FILE_NOT_FOUND = "file_not_found"
     COLLECTION_NOT_FOUND = "collection_not_found"
     FILE_LIMIT_EXCEEDED = "file_limit_exceeded"
+    GUEST_FILE_LIMIT_EXCEEDED = "guest_file_limit_exceeded"
+    GUEST_FILE_TOO_LARGE = "guest_file_too_large"
     REPLACE_IN_PROGRESS = "replace_in_progress"
     FILE_MISSING = "file_missing"
     INVALID_MULTIPART = "invalid_multipart"
@@ -61,11 +63,14 @@ class FileServiceError(Exception):
         code: FileErrorCode | IngestionErrorCode,
         status_code: int,
         detail: str = "",
+        *,
+        i18n_params: dict[str, int | str] | None = None,
     ) -> None:
         super().__init__(detail or str(code))
         self.code = code
         self.status_code = status_code
         self.detail = detail
+        self.i18n_params: dict[str, int | str] = dict(i18n_params) if i18n_params else {}
 
     @property
     def i18n_key(self) -> str:
@@ -320,7 +325,19 @@ class FileService:
         filename: str,
         collection_id: UUID | None,
         processor: FileProcessor,
+        max_files: int = MAX_FILES_PER_USER,
+        max_file_size_bytes: int | None = None,
+        is_guest: bool = False,
     ) -> File:
+        if is_guest and max_file_size_bytes is not None and len(data) > max_file_size_bytes:
+            max_mb = max(1, round(max_file_size_bytes / (1024 * 1024)))
+            raise FileServiceError(
+                FileErrorCode.GUEST_FILE_TOO_LARGE,
+                413,
+                f"Guest file size {len(data)} exceeds limit {max_file_size_bytes}",
+                i18n_params={"max_mb": max_mb},
+            )
+
         fmt = validate_file_before_parse(data, filename)
         size_bytes = len(data)
         if size_bytes < 1:
@@ -329,6 +346,8 @@ class FileService:
         title = sanitize_title(filename, fmt)
 
         await set_rls_user(session, user_id)
+        if is_guest:
+            await _file_repo.lock_user_files(session, user_id)
 
         if collection_id is not None:
             collection = await _collection_repo.get_by_id(session, user_id, collection_id)
@@ -339,7 +358,13 @@ class FileService:
             raise FileServiceError(FileErrorCode.COLLECTION_NOT_FOUND, 404)
 
         current_count = await _file_repo.count_by_user(session, user_id)
-        if current_count >= MAX_FILES_PER_USER:
+        if current_count >= max_files:
+            if is_guest:
+                raise FileServiceError(
+                    FileErrorCode.GUEST_FILE_LIMIT_EXCEEDED,
+                    409,
+                    i18n_params={"limit": max_files},
+                )
             raise FileServiceError(FileErrorCode.FILE_LIMIT_EXCEEDED, 409)
 
         try:
@@ -381,6 +406,7 @@ class FileService:
         *,
         collection_id: UUID | None = None,
         query: str | None = None,
+        max_files: int = MAX_FILES_PER_USER,
     ) -> tuple[list[File], int, int]:
         await set_rls_user(session, user_id)
         if query is not None and query.strip():
@@ -393,7 +419,7 @@ class FileService:
         else:
             items = await _file_repo.list_by_user(session, user_id, collection_id=collection_id)
         used = await _file_repo.count_by_user(session, user_id)
-        return items, used, MAX_FILES_PER_USER
+        return items, used, max_files
 
     async def list_recent_files(
         self,
@@ -472,6 +498,8 @@ class FileService:
         data: bytes,
         filename: str,
         processor: FileProcessor,
+        max_file_size_bytes: int | None = None,
+        is_guest: bool = False,
     ) -> File:
         await set_rls_user(session, user_id)
         existing = await _file_repo.get_for_update(session, user_id, file_id)
@@ -480,6 +508,15 @@ class FileService:
 
         if existing.status == "processing" or existing.replace_status == "processing":
             raise FileServiceError(FileErrorCode.REPLACE_IN_PROGRESS, 409)
+
+        if is_guest and max_file_size_bytes is not None and len(data) > max_file_size_bytes:
+            max_mb = max(1, round(max_file_size_bytes / (1024 * 1024)))
+            raise FileServiceError(
+                FileErrorCode.GUEST_FILE_TOO_LARGE,
+                413,
+                f"Guest file size {len(data)} exceeds limit {max_file_size_bytes}",
+                i18n_params={"max_mb": max_mb},
+            )
 
         fmt = validate_file_before_parse(data, filename)
         size_bytes = len(data)

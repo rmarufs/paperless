@@ -25,6 +25,7 @@ from app.core.rate_limit import (
     forgot_password_rate_limit_rules,
     get_client_ip,
     get_rate_limiter,
+    hash_guest_ip,
     login_rate_limit_rules,
     register_rate_limit_rules,
 )
@@ -126,10 +127,16 @@ async def start_guest_session(
 
     lang = resolve_lang(request.cookies.get("lang"))
     theme = resolve_theme(request.cookies.get("theme"))
+    client_ip = get_client_ip(request, trust_proxy=app_settings.TRUST_PROXY)
+    salt = app_settings.GUEST_IP_HASH_SALT.strip() or app_settings.SECRET_KEY
+    ip_hash = hash_guest_ip(client_ip, salt=salt)
     auth_session, profile = await auth_service.login_as_guest(
         db_session,
         language=lang,
         theme=theme,
+        ip_hash=ip_hash,
+        max_per_hour=app_settings.GUEST_SIGNUPS_PER_IP_PER_HOUR,
+        max_per_day=app_settings.GUEST_SIGNUPS_PER_IP_PER_DAY,
     )
     set_auth_cookies(response, auth_session, app_settings)
     set_preference_cookies(

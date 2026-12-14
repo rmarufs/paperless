@@ -12,6 +12,7 @@ from app.core.i18n import resolve_lang
 from app.core.rate_limit import (
     InMemoryRateLimiter,
     get_rate_limiter,
+    guest_upload_rate_limit_rules,
     upload_rate_limit_rules,
 )
 from app.db.session import get_db_session
@@ -25,6 +26,7 @@ from app.schemas.files import (
     RecentFileListResponse,
 )
 from app.services.files import (
+    MAX_FILES_PER_USER,
     FileErrorCode,
     FileProcessor,
     FileService,
@@ -233,10 +235,21 @@ async def upload_file(
     processor: Annotated[FileProcessor, Depends(get_file_processor)],
     rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> FileAcceptedResponse:
-    rate_limiter.enforce(
-        upload_rate_limit_rules(user.user_id),
-        i18n_key="files.error.rate_limit_exceeded",
-    )
+    active_settings = get_active_settings(request)
+    if user.is_guest:
+        rate_limiter.enforce(
+            guest_upload_rate_limit_rules(
+                user.user_id,
+                limit=active_settings.GUEST_UPLOAD_RATE_LIMIT,
+                window_seconds=active_settings.GUEST_UPLOAD_RATE_WINDOW_SECONDS,
+            ),
+            i18n_key="files.error.rate_limit_exceeded",
+        )
+    else:
+        rate_limiter.enforce(
+            upload_rate_limit_rules(user.user_id),
+            i18n_key="files.error.rate_limit_exceeded",
+        )
     data, filename, collection_id = await _read_single_file_multipart(request)
     file_row = await file_service.upload_file(
         db_session,
@@ -245,23 +258,33 @@ async def upload_file(
         filename=filename,
         collection_id=collection_id,
         processor=processor,
+        max_files=active_settings.GUEST_MAX_FILES if user.is_guest else MAX_FILES_PER_USER,
+        max_file_size_bytes=(
+            active_settings.GUEST_MAX_FILE_SIZE_BYTES
+            if user.is_guest
+            else active_settings.MAX_FILE_SIZE_BYTES
+        ),
+        is_guest=user.is_guest,
     )
     return FileAcceptedResponse.model_validate(file_row)
 
 
 @router.get("", response_model=FileListResponse)
 async def list_files(
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(current_user)],
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     file_service: Annotated[FileService, Depends(get_file_service)],
     collection_id: Annotated[UUID | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
 ) -> FileListResponse:
+    active_settings = get_active_settings(request)
     items, used, limit = await file_service.list_files(
         db_session,
         user.user_id,
         collection_id=collection_id,
         query=q,
+        max_files=active_settings.GUEST_MAX_FILES if user.is_guest else MAX_FILES_PER_USER,
     )
     return FileListResponse(
         items=[FileItemResponse.model_validate(item) for item in items],
@@ -401,10 +424,21 @@ async def replace_file(
     processor: Annotated[FileProcessor, Depends(get_file_processor)],
     rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> FileAcceptedResponse:
-    rate_limiter.enforce(
-        upload_rate_limit_rules(user.user_id),
-        i18n_key="files.error.rate_limit_exceeded",
-    )
+    active_settings = get_active_settings(request)
+    if user.is_guest:
+        rate_limiter.enforce(
+            guest_upload_rate_limit_rules(
+                user.user_id,
+                limit=active_settings.GUEST_UPLOAD_RATE_LIMIT,
+                window_seconds=active_settings.GUEST_UPLOAD_RATE_WINDOW_SECONDS,
+            ),
+            i18n_key="files.error.rate_limit_exceeded",
+        )
+    else:
+        rate_limiter.enforce(
+            upload_rate_limit_rules(user.user_id),
+            i18n_key="files.error.rate_limit_exceeded",
+        )
     data, filename, _ = await _read_single_file_multipart(request)
     file_row = await file_service.replace_file(
         db_session,
@@ -413,5 +447,11 @@ async def replace_file(
         data=data,
         filename=filename,
         processor=processor,
+        max_file_size_bytes=(
+            active_settings.GUEST_MAX_FILE_SIZE_BYTES
+            if user.is_guest
+            else active_settings.MAX_FILE_SIZE_BYTES
+        ),
+        is_guest=user.is_guest,
     )
     return FileAcceptedResponse.model_validate(file_row)

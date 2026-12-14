@@ -26,6 +26,7 @@ function initHomePage() {
 
   var alertEl = document.getElementById("home-alert");
   var alertTextEl = document.getElementById("home-alert-text");
+  var alertCtaEl = document.getElementById("home-alert-cta");
   var alertDismissBtn = document.getElementById("home-alert-dismiss");
   var chipsEl = document.getElementById("home-chips");
   var onboardingEl = document.getElementById("home-empty-onboarding");
@@ -72,11 +73,14 @@ function initHomePage() {
     uploadedFileIds: [],
   };
 
-  function showAlert(message) {
+  function showAlert(message, options) {
     if (!alertEl || !alertTextEl) {
       return;
     }
     alertTextEl.textContent = message;
+    if (alertCtaEl) {
+      alertCtaEl.hidden = !(options && options.showRegister);
+    }
     alertEl.hidden = false;
   }
 
@@ -87,6 +91,9 @@ function initHomePage() {
     alertEl.hidden = true;
     if (alertTextEl) {
       alertTextEl.textContent = "";
+    }
+    if (alertCtaEl) {
+      alertCtaEl.hidden = true;
     }
   }
 

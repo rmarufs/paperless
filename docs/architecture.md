@@ -26,6 +26,8 @@
 - `guest_signups`: ip_hash (хэш IP с солью `GUEST_IP_HASH_SALT`), created_at — для лимита создания гостей по IP.
   Без `user_id` и без RLS: строка пишется до появления пользователя, данных пользователя в ней нет.
   Роли `paperless_app` выданы только SELECT, INSERT, DELETE.
+- `guest_daily_usage`: usage_date (UTC), questions_count — общий суточный счётчик вопросов всех гостей для потолка `GUEST_DAILY_QUESTIONS_LIMIT`.
+  Без `user_id` и без RLS: хранит только число за дату, без данных пользователей.
 
 Лимиты 100 файлов и 14 чатов дублируются триггерами в базе.
 

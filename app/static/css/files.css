@@ -315,6 +315,7 @@
 .files-alert {
   order: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -329,6 +330,31 @@
 .files-alert-text {
   flex: 1;
   min-width: 0;
+}
+
+.alert-register-link {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.alert-register-link:hover,
+.alert-register-link:focus-visible {
+  background: var(--accent-soft);
+  color: var(--on-soft);
+  border-color: transparent;
+  outline: none;
 }
 
 .files-alert-dismiss {

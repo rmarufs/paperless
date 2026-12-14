@@ -126,6 +126,24 @@ function createChatWidget(rootEl, options) {
     }
   }
 
+  function formatGuestQuota(remaining, limit) {
+    var locale = lang === "en" ? "en-US" : "ru-RU";
+    var form = "other";
+    if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") {
+      form = new Intl.PluralRules(locale).select(remaining);
+    } else if (remaining === 1) {
+      form = "one";
+    }
+    var key = "chat.quota.guest_" + form;
+    if (!Object.prototype.hasOwnProperty.call(i18n, key)) {
+      key = "chat.quota.guest_other";
+    }
+    return tr(key, {
+      remaining: remaining,
+      limit: limit,
+    });
+  }
+
   function fetchQuota() {
     if (!quotaEl) {
       return Promise.resolve();
@@ -144,10 +162,14 @@ function createChatWidget(rootEl, options) {
           return;
         }
         var remaining = Math.max(0, data.limit - (data.used || 0));
-        quotaEl.textContent = tr("chat.quota.line", {
-          remaining: remaining,
-          limit: data.limit,
-        });
+        if (data.is_guest) {
+          quotaEl.textContent = formatGuestQuota(remaining, data.limit);
+        } else {
+          quotaEl.textContent = tr("chat.quota.line", {
+            remaining: remaining,
+            limit: data.limit,
+          });
+        }
       })
       .catch(function () {
         // Leave quota line quiet on transient error.

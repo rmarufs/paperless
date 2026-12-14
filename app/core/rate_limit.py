@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import math
 import time
 from collections import deque
@@ -193,3 +195,43 @@ def upload_rate_limit_rules(user_id: UUID) -> tuple[RateLimitRule]:
             window_seconds=UPLOAD_USER_WINDOW_SECONDS,
         ),
     )
+
+
+def guest_upload_rate_limit_rules(
+    user_id: UUID,
+    *,
+    limit: int,
+    window_seconds: int,
+) -> tuple[RateLimitRule]:
+    return (
+        RateLimitRule(
+            key=f"upload:guest:{user_id}",
+            limit=limit,
+            window_seconds=window_seconds,
+        ),
+    )
+
+
+def guest_chat_rate_limit_rules(
+    user_id: UUID,
+    *,
+    limit: int,
+    window_seconds: int,
+) -> tuple[RateLimitRule]:
+    return (
+        RateLimitRule(
+            key=f"chat:guest:{user_id}",
+            limit=limit,
+            window_seconds=window_seconds,
+        ),
+    )
+
+
+def hash_guest_ip(client_ip: str, *, salt: str) -> str:
+    """Compute a deterministic HMAC-SHA256 hex digest of a client IP with a salt."""
+    normalized = client_ip.strip().lower() or "unknown"
+    return hmac.new(
+        salt.encode("utf-8"),
+        normalized.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
