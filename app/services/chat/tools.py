@@ -29,17 +29,20 @@ from app.services.search import (
     search_chunks_detailed,
 )
 
+CitationKey = tuple[UUID, int | None, int | None]
+
 
 def _register_citation_hit(
     hit: SearchHit,
     found_by_number: dict[int, SearchHit],
-    chunk_to_number: dict[UUID, int],
+    chunk_to_number: dict[CitationKey, int],
 ) -> int:
-    num = chunk_to_number.get(hit.chunk_id)
+    key: CitationKey = (hit.chunk_id, hit.hl_start, hit.hl_end)
+    num = chunk_to_number.get(key)
     if num is None:
         num = len(found_by_number) + 1
         found_by_number[num] = hit
-        chunk_to_number[hit.chunk_id] = num
+        chunk_to_number[key] = num
     return num
 
 
@@ -52,7 +55,7 @@ def _truncate_excerpt(content: str, max_chars: int = MAX_EXCERPT_CHARS_IN_TOOL) 
 def _format_search_result(
     result: SearchResult,
     found_by_number: dict[int, SearchHit],
-    chunk_to_number: dict[UUID, int],
+    chunk_to_number: dict[CitationKey, int],
     *,
     lang: str,
 ) -> str:
@@ -168,7 +171,7 @@ def _format_structure_result(
 def _format_table_query_result(
     res: TableQueryResult,
     found_by_number: dict[int, SearchHit],
-    chunk_to_number: dict[UUID, int],
+    chunk_to_number: dict[CitationKey, int],
     *,
     lang: str,
 ) -> str:
@@ -205,6 +208,11 @@ def _format_table_query_result(
     for row in res.rows:
         citation_prefix = ""
         if row.chunk_id is not None:
+            has_valid_span = (
+                row.char_start is not None
+                and row.char_end is not None
+                and 0 <= row.char_start < row.char_end
+            )
             hit = SearchHit(
                 chunk_id=row.chunk_id,
                 file_id=row.file_id,
@@ -214,6 +222,8 @@ def _format_table_query_result(
                 locator=row.locator,
                 rank=1.0,
                 label=row.label,
+                hl_start=row.char_start if has_valid_span else None,
+                hl_end=row.char_end if has_valid_span else None,
             )
             num = _register_citation_hit(hit, found_by_number, chunk_to_number)
             citation_prefix = f"[{num}] "
@@ -347,7 +357,7 @@ async def execute_tool_call(
     user_id: UUID,
     lang: str,
     found_by_number: dict[int, SearchHit],
-    chunk_to_number: dict[UUID, int],
+    chunk_to_number: dict[CitationKey, int],
 ) -> str:
     """Execute one LLM tool call and format its result for the conversation."""
     if tc.name == "search_documents":

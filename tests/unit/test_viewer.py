@@ -278,3 +278,166 @@ def test_unclosed_highlight_marker_closes_at_block_boundary() -> None:
     assert expected in result
     assert "<p>Второй абзац.</p>" in result
     assert not any(0xE000 <= ord(ch) <= 0xE1FF for ch in result)
+
+
+def test_resolve_highlight_span_narrows_valid_subrange_and_falls_back() -> None:
+    from app.services.viewer.service import resolve_highlight_span
+
+    # Valid sub-span inside chunk narrows highlight
+    assert resolve_highlight_span(10, 500, markdown_len=1000, hl_start=120, hl_end=180) == (
+        120,
+        180,
+    )
+    # Exact boundary match inside chunk
+    assert resolve_highlight_span(10, 500, markdown_len=1000, hl_start=10, hl_end=500) == (10, 500)
+    # Backward compatibility: NULL span falls back to chunk bounds
+    assert resolve_highlight_span(10, 500, markdown_len=1000, hl_start=None, hl_end=None) == (
+        10,
+        500,
+    )
+    # Out of chunk bounds -> fallback to chunk bounds
+    assert resolve_highlight_span(100, 500, markdown_len=1000, hl_start=50, hl_end=150) == (
+        100,
+        500,
+    )
+    assert resolve_highlight_span(100, 500, markdown_len=1000, hl_start=450, hl_end=550) == (
+        100,
+        500,
+    )
+    # Invalid ordering or negative / out-of-markdown -> fallback to chunk bounds
+    assert resolve_highlight_span(10, 500, markdown_len=1000, hl_start=200, hl_end=200) == (10, 500)
+    assert resolve_highlight_span(10, 500, markdown_len=1000, hl_start=250, hl_end=200) == (10, 500)
+    assert resolve_highlight_span(10, 500, markdown_len=1000, hl_start=-1, hl_end=50) == (10, 500)
+    assert resolve_highlight_span(10, 500, markdown_len=400, hl_start=350, hl_end=450) == (10, 400)
+    # Invalid chunk bounds -> None
+    assert resolve_highlight_span(500, 500, markdown_len=1000, hl_start=10, hl_end=20) is None
+    assert resolve_highlight_span(1000, 1200, markdown_len=1000, hl_start=10, hl_end=20) is None
+
+
+def test_narrowed_table_row_highlight_marks_only_target_row() -> None:
+    from app.services.viewer.service import resolve_highlight_span
+
+    md = (
+        "## Лист: Сотрудники\n\n"
+        "| ФИО | Должность | Табельный |\n"
+        "| --- | --- | --- |\n"
+        "| Иванов С. П. | Менеджер | 0147 |\n"
+        "| Петрова А. В. | Юрист | 0148 |\n"
+        "| Сидоров К. Н. | Бухгалтер | 0149 |"
+    )
+    row2_start = md.index("| Петрова")
+    row2_end = md.index("0148 |") + len("0148 |")
+
+    span = resolve_highlight_span(
+        0,
+        len(md),
+        markdown_len=len(md),
+        hl_start=row2_start,
+        hl_end=row2_end,
+    )
+    assert span == (row2_start, row2_end)
+
+    rendered = render_document_html(
+        md,
+        highlights=[HighlightSpan(index=0, char_start=span[0], char_end=span[1])],
+        lang="ru",
+    )
+    assert "<td>Иванов С. П.</td>" in rendered
+    assert '<mark class="hl" data-hl-idx="0" data-hl-indices="0">Петрова А. В.</mark>' in rendered
+    assert '<mark class="hl" data-hl-idx="0" data-hl-indices="0">0148</mark>' in rendered
+    assert "<td>Сидоров К. Н.</td>" in rendered
+
+
+def test_verify_and_clean_citations_preserves_distinct_row_spans_in_same_chunk() -> None:
+    from uuid import uuid4
+
+    from app.schemas.search import SearchHit
+    from app.services.chat.rendering import verify_and_clean_citations
+
+    chunk_id = uuid4()
+    file_id = uuid4()
+    hit_row1 = SearchHit(
+        chunk_id=chunk_id,
+        file_id=file_id,
+        file_title="Ведомость.xlsx",
+        file_format="xlsx",
+        content="",
+        locator={"kind": "sheet", "sheet": "Лист1"},
+        rank=1.0,
+        label="Ведомость.xlsx, лист «Лист1»",
+        hl_start=100,
+        hl_end=150,
+    )
+    hit_row2 = hit_row1.model_copy(update={"hl_start": 200, "hl_end": 260})
+
+    clean, verified = verify_and_clean_citations(
+        "Первая запись [1] и вторая запись [2].",
+        {1: hit_row1, 2: hit_row2},
+    )
+    assert clean == "Первая запись [1] и вторая запись [2]."
+    assert len(verified) == 2
+    assert (verified[0].hl_start, verified[0].hl_end) == (100, 150)
+    assert (verified[1].hl_start, verified[1].hl_end) == (200, 260)
+
+
+def test_merge_highlight_spans_merges_overlapping_and_adjacent() -> None:
+    from app.services.viewer.highlights import merge_highlight_spans
+    from app.services.viewer.service import _merge_resolved_spans, _ResolvedSpanEntry
+
+    assert merge_highlight_spans([(50, 80), (10, 25), (20, 35), (35, 45), (100, 120)]) == [
+        (10, 45),
+        (50, 80),
+        (100, 120),
+    ]
+
+    entries = [
+        _ResolvedSpanEntry(100, 150, "c2", 2, 2, "Лист1"),
+        _ResolvedSpanEntry(10, 40, "c1", 1, 1, "Лист1"),
+        _ResolvedSpanEntry(35, 60, "c1", 1, 2, "Лист1"),
+        _ResolvedSpanEntry(60, 75, "c1", 2, 2, "Лист1"),
+    ]
+    merged = _merge_resolved_spans(entries)
+    assert [(e.char_start, e.char_end) for e in merged] == [(10, 75), (100, 150)]
+    assert merged[0].page_from == 1
+    assert merged[0].page_to == 2
+
+
+def test_multiple_table_rows_highlighted_and_over_64_spans_supported() -> None:
+    header = "## Лист: Студенты\n\n| Студент | Курс |\n| --- | --- |\n"
+    rows = [f"| Студент {i} | {(i % 4) + 1} |" for i in range(1, 81)]
+    md = header + "\n".join(rows)
+
+    # Highlight 5 specific students
+    target_indices = [3, 12, 27, 45, 70]
+    spans: list[HighlightSpan] = []
+    for hl_idx, student_num in enumerate(target_indices):
+        marker = f"| Студент {student_num} |"
+        s = md.index(marker)
+        e = md.index("\n", s) if "\n" in md[s:] else len(md)
+        spans.append(HighlightSpan(index=hl_idx, char_start=s, char_end=e))
+
+    rendered = render_document_html(md, highlights=spans, lang="ru")
+    parsed = _parse_tags(rendered)
+    assert parsed.unbalanced == []
+    assert parsed.stack == []
+    for hl_idx, student_num in enumerate(target_indices):
+        assert (
+            f'<mark class="hl" data-hl-idx="{hl_idx}" data-hl-indices="{hl_idx}">'
+            f"Студент {student_num}</mark>"
+        ) in rendered
+    assert "<td>Студент 1</td>" in rendered
+    assert "<td>Студент 4</td>" in rendered
+    assert not any(0xE000 <= ord(ch) <= 0xE1FF for ch in rendered)
+
+    # Verify > 64 non-overlapping highlights (e.g. 70) all render without PUA leakage
+    many_spans: list[HighlightSpan] = []
+    for hl_idx, student_num in enumerate(range(1, 71)):
+        marker = f"| Студент {student_num} |"
+        s = md.index(marker)
+        e = md.index("\n", s) if "\n" in md[s:] else len(md)
+        many_spans.append(HighlightSpan(index=hl_idx, char_start=s, char_end=e))
+
+    many_rendered = render_document_html(md, highlights=many_spans, lang="ru")
+    assert 'data-hl-idx="69"' in many_rendered
+    assert "<td>Студент 71</td>" in many_rendered
+    assert not any(0xE000 <= ord(ch) <= 0xE1FF for ch in many_rendered)

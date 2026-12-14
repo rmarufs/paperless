@@ -154,7 +154,7 @@ def test_full_user_journey_desktop_and_mobile(
         page.screenshot(path=str(JOURNEY_SHOTS_DIR / f"03-chat-answer-{tag}.png"))
 
         source_card.click()
-        page.wait_for_url(re.compile(r"/files/.+\?.*chunk="), timeout=15000)
+        page.wait_for_url(re.compile(r"/files/.+\?.*msg="), timeout=15000)
         page.locator("#viewer-doc mark.hl").first.wait_for(state="visible", timeout=15000)
 
         if width >= 900:

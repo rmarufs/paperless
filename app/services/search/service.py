@@ -481,7 +481,7 @@ class SearchService:
                 f"{col_name} {flt.op}" + (f" {val_repr!r}" if val_repr is not None else "")
             )
 
-        matched_entries: list[tuple[int, tuple[str, ...], int | None]] = []
+        matched_entries: list[tuple[int, tuple[str, ...], int | None, int | None]] = []
         for idx, (row_num, vals) in enumerate(selected_table.rows):
             if not resolved_filters:
                 matched = True
@@ -492,12 +492,14 @@ class SearchService:
                 ]
                 matched = all(outcomes) if match == "all" else any(outcomes)
             if matched:
-                char_start = (
-                    selected_table.row_char_spans[idx][0]
+                row_span = (
+                    selected_table.row_char_spans[idx]
                     if idx < len(selected_table.row_char_spans)
                     else None
                 )
-                matched_entries.append((row_num, vals, char_start))
+                char_start = row_span[0] if row_span is not None else None
+                char_end = row_span[1] if row_span is not None else None
+                matched_entries.append((row_num, vals, char_start, char_end))
 
         clamped_limit = max(1, min(limit, MAX_TABLE_QUERY_LIMIT))
         clamped_offset = max(0, offset)
@@ -505,7 +507,7 @@ class SearchService:
         page_slice = matched_entries[clamped_offset : clamped_offset + clamped_limit]
 
         result_rows: list[TableQueryRow] = []
-        for row_num, vals, char_start in page_slice:
+        for row_num, vals, char_start, char_end in page_slice:
             chunk = _find_chunk_for_row(
                 payload.chunks,
                 sheet_name=selected_table.sheet_name,
@@ -529,6 +531,8 @@ class SearchService:
                     file_format=payload.format,
                     locator=loc,
                     label=label,
+                    char_start=char_start,
+                    char_end=char_end,
                 )
             )
 

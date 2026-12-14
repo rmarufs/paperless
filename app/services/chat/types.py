@@ -67,6 +67,8 @@ class VerifiedCitation:
     chunk_id: UUID
     file_id: UUID
     label: str
+    hl_start: int | None = None
+    hl_end: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

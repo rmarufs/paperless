@@ -324,8 +324,17 @@ async def get_file_content_part(
     viewer_service: Annotated[ViewerService, Depends(get_viewer_service)],
     part: Annotated[int, Query(ge=0)] = 0,
     chunk: Annotated[list[str] | None, Query()] = None,
+    msg: Annotated[str | None, Query()] = None,
+    hl_start: Annotated[int | None, Query(ge=0)] = None,
+    hl_end: Annotated[int | None, Query(ge=1)] = None,
 ) -> FileContentPartResponse:
     lang = resolve_lang(request.cookies.get("lang"))
+    parsed_msg_id: UUID | None = None
+    if msg:
+        try:
+            parsed_msg_id = UUID(msg)
+        except ValueError:
+            parsed_msg_id = None
     try:
         rendered = await viewer_service.get_content_part(
             db_session,
@@ -333,6 +342,9 @@ async def get_file_content_part(
             file_id,
             part_index=part,
             raw_chunk_ids=chunk or (),
+            message_id=parsed_msg_id,
+            hl_start=hl_start,
+            hl_end=hl_end,
             lang=lang,
         )
     except ViewerNotFoundError as exc:

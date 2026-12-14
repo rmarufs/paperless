@@ -38,6 +38,8 @@ class CitationResponse(BaseModel):
     file_id: UUID | None
     label: str
     unavailable: bool
+    hl_start: int | None = None
+    hl_end: int | None = None
 
 
 class MessageResponse(BaseModel):

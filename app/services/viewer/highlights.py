@@ -4,13 +4,13 @@ from collections.abc import Sequence
 from app.services.viewer.types import MAX_HIGHLIGHT_FRAGMENTS, HighlightSpan
 
 _HL_START_BASE = 0xE000
-_HL_END_BASE = 0xE040
-_ANCHOR_START = "\ue100"
-_ANCHOR_END = "\ue101"
+_HL_END_BASE = 0xE100
+_ANCHOR_START = "\ue1e0"
+_ANCHOR_END = "\ue1e1"
 
-_RESERVED_PUA_RE = re.compile(r"[\uE000-\uE07F\uE100\uE101]")
-_HL_MARKER_SPLIT_RE = re.compile(r"([\uE000-\uE07F])")
-_ANCHOR_MARKER_RE = re.compile(r"\uE100(\d+)\uE101")
+_RESERVED_PUA_RE = re.compile(r"[\uE000-\uE1FF]")
+_HL_MARKER_SPLIT_RE = re.compile(r"([\uE000-\uE0C7\uE100-\uE1C7])")
+_ANCHOR_MARKER_RE = re.compile(r"\uE1E0(\d+)\uE1E1")
 _HEADING_PREFIX_RE = re.compile(r"^(#{1,6}[ \t]+)")
 _LIST_PREFIX_RE = re.compile(r"^([ \t]*(?:[-*+]|\d+\.)[ \t]+)")
 _BLOCKQUOTE_PREFIX_RE = re.compile(r"^([ \t]*>[ \t]?)")
@@ -45,6 +45,21 @@ def _adjust_out_of_markdown_links(text: str, pos: int, *, is_start: bool) -> int
             return line_start + (match.start() if is_start else match.end())
 
     return pos
+
+
+def merge_highlight_spans(spans: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort and merge overlapping or adjacent (touching) half-open [start, end) spans."""
+    valid = sorted((s, e) for s, e in spans if s < e)
+    if not valid:
+        return []
+    merged: list[tuple[int, int]] = [valid[0]]
+    for start, end in valid[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def _neutralize_reserved_pua(text: str) -> str:

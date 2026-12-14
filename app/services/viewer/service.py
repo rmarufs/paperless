@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from app.core.i18n import DEFAULT_LANG
 from app.core.text_norm import normalize_identifier
 from app.db.models.file import Chunk
 from app.db.session import set_rls_user
+from app.repositories.chats import ChatRepository
 from app.repositories.chunks import ChunkRepository
 from app.repositories.file_contents import FileContentRepository
 from app.repositories.files import FileRepository
@@ -32,6 +34,7 @@ from app.services.viewer.types import (
     ViewerOutlineItem,
 )
 
+_chat_repo = ChatRepository()
 _file_repo = FileRepository()
 _content_repo = FileContentRepository()
 _chunk_repo = ChunkRepository()
@@ -137,6 +140,78 @@ def _find_fallback_chunk_by_location(
     return best or pool[0]
 
 
+def resolve_highlight_span(
+    chunk_start: int,
+    chunk_end: int,
+    *,
+    markdown_len: int,
+    hl_start: int | None = None,
+    hl_end: int | None = None,
+) -> tuple[int, int] | None:
+    """Resolve highlight bounds, narrowing to (hl_start, hl_end) when valid inside chunk."""
+    if markdown_len <= 0 or chunk_start < 0 or chunk_start >= markdown_len:
+        return None
+    clamped_end = min(chunk_end, markdown_len)
+    if chunk_start >= clamped_end:
+        return None
+
+    if (
+        hl_start is not None
+        and hl_end is not None
+        and 0 <= hl_start < hl_end <= markdown_len
+        and chunk_start <= hl_start
+        and hl_end <= clamped_end
+    ):
+        return hl_start, hl_end
+
+    return chunk_start, clamped_end
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedSpanEntry:
+    char_start: int
+    char_end: int
+    chunk_id: str
+    page_from: int | None
+    page_to: int | None
+    sheet: str | None
+
+
+def _merge_resolved_spans(entries: Sequence[_ResolvedSpanEntry]) -> list[_ResolvedSpanEntry]:
+    """Sort and merge overlapping or adjacent (touching) highlight spans."""
+    valid = sorted(
+        (e for e in entries if e.char_start < e.char_end),
+        key=lambda e: (e.char_start, e.char_end),
+    )
+    if not valid:
+        return []
+    merged: list[_ResolvedSpanEntry] = [valid[0]]
+    for entry in valid[1:]:
+        prev = merged[-1]
+        if entry.char_start <= prev.char_end:
+            p_from = (
+                min(prev.page_from, entry.page_from)
+                if prev.page_from is not None and entry.page_from is not None
+                else prev.page_from or entry.page_from
+            )
+            p_to = (
+                max(prev.page_to, entry.page_to)
+                if prev.page_to is not None and entry.page_to is not None
+                else prev.page_to or entry.page_to
+            )
+            merged[-1] = _ResolvedSpanEntry(
+                char_start=prev.char_start,
+                char_end=max(prev.char_end, entry.char_end),
+                chunk_id=prev.chunk_id,
+                page_from=p_from,
+                page_to=p_to,
+                sheet=prev.sheet or entry.sheet,
+            )
+        else:
+            merged.append(entry)
+    return merged[:MAX_HIGHLIGHT_FRAGMENTS]
+
+
 class ViewerService:
     async def open_document(
         self,
@@ -145,6 +220,9 @@ class ViewerService:
         file_id: UUID,
         *,
         raw_chunk_ids: Sequence[str] = (),
+        message_id: UUID | None = None,
+        hl_start: int | None = None,
+        hl_end: int | None = None,
         fallback_sheet: str | None = None,
         fallback_row: int | None = None,
         opened_from: Literal["files", "chat"] = "files",
@@ -164,7 +242,18 @@ class ViewerService:
         if content is None:
             raise ViewerFileNotReadyError
 
-        requested_uuids = _parse_chunk_uuids(raw_chunk_ids)
+        msg_citations = (
+            await _chat_repo.list_citations_for_message_and_file(
+                session,
+                user_id,
+                message_id,
+                file_id,
+            )
+            if message_id is not None
+            else []
+        )
+
+        requested_uuids = _parse_chunk_uuids(raw_chunk_ids) if not msg_citations else []
         db_chunks = await _chunk_repo.list_by_ids_for_file(
             session,
             user_id,
@@ -175,7 +264,7 @@ class ViewerService:
         # If a requested chunk UUID no longer exists (e.g. after table reprocessing),
         # fall back gracefully to the nearest sheet/row location or open the file cleanly.
         fallback_chunk: Chunk | None = None
-        if not db_chunks and (fallback_sheet or fallback_row is not None):
+        if not msg_citations and not db_chunks and (fallback_sheet or fallback_row is not None):
             all_file_chunks = await _chunk_repo.list_by_file_id(session, user_id, file_id)
             fallback_chunk = _find_fallback_chunk_by_location(
                 all_file_chunks,
@@ -208,28 +297,104 @@ class ViewerService:
 
         highlights: list[HighlightSpan] = []
         fragments: list[ViewerFragment] = []
-        for chunk in ordered_chunks:
-            loc = chunk.locator if isinstance(chunk.locator, dict) else {}
-            c_start = loc.get("char_start")
-            c_end = loc.get("char_end")
-            if not isinstance(c_start, int) or not isinstance(c_end, int) or c_start >= c_end:
-                continue
-            hl_idx = len(highlights)
-            highlights.append(HighlightSpan(index=hl_idx, char_start=c_start, char_end=c_end))
-            part_idx = _part_index_for_offset(parts, c_start)
-            p_from = loc.get("page_from") if isinstance(loc.get("page_from"), int) else None
-            p_to = loc.get("page_to") if isinstance(loc.get("page_to"), int) else p_from
-            sheet = str(loc["sheet"]).strip() if loc.get("sheet") else None
-            fragments.append(
-                ViewerFragment(
-                    index=hl_idx,
-                    chunk_id=str(chunk.id),
-                    part=part_idx,
-                    page_from=p_from,
-                    page_to=p_to,
-                    sheet=sheet,
+        md_len = len(markdown)
+        applied_hl_start: int | None = None
+        applied_hl_end: int | None = None
+        applied_message_id: str | None = str(message_id) if msg_citations else None
+
+        if msg_citations:
+            raw_entries: list[_ResolvedSpanEntry] = []
+            for mcit in msg_citations:
+                loc = mcit.chunk_locator
+                c_start = loc.get("char_start")
+                c_end = loc.get("char_end")
+                if not isinstance(c_start, int) or not isinstance(c_end, int):
+                    continue
+                resolved = resolve_highlight_span(
+                    c_start,
+                    c_end,
+                    markdown_len=md_len,
+                    hl_start=mcit.hl_start,
+                    hl_end=mcit.hl_end,
                 )
-            )
+                if resolved is None:
+                    continue
+                p_from = loc.get("page_from") if isinstance(loc.get("page_from"), int) else None
+                p_to = loc.get("page_to") if isinstance(loc.get("page_to"), int) else p_from
+                sheet = str(loc["sheet"]).strip() if loc.get("sheet") else None
+                raw_entries.append(
+                    _ResolvedSpanEntry(
+                        char_start=resolved[0],
+                        char_end=resolved[1],
+                        chunk_id=str(mcit.chunk_id),
+                        page_from=p_from,
+                        page_to=p_to,
+                        sheet=sheet,
+                    )
+                )
+            for entry in _merge_resolved_spans(raw_entries):
+                hl_idx = len(highlights)
+                highlights.append(
+                    HighlightSpan(
+                        index=hl_idx,
+                        char_start=entry.char_start,
+                        char_end=entry.char_end,
+                    )
+                )
+                part_idx = _part_index_for_offset(parts, entry.char_start)
+                fragments.append(
+                    ViewerFragment(
+                        index=hl_idx,
+                        chunk_id=entry.chunk_id,
+                        part=part_idx,
+                        page_from=entry.page_from,
+                        page_to=entry.page_to,
+                        sheet=entry.sheet,
+                    )
+                )
+        else:
+            for chunk in ordered_chunks:
+                loc = chunk.locator if isinstance(chunk.locator, dict) else {}
+                c_start = loc.get("char_start")
+                c_end = loc.get("char_end")
+                if not isinstance(c_start, int) or not isinstance(c_end, int):
+                    continue
+                resolved = resolve_highlight_span(
+                    c_start,
+                    c_end,
+                    markdown_len=md_len,
+                    hl_start=hl_start,
+                    hl_end=hl_end,
+                )
+                if resolved is None:
+                    continue
+                span_start, span_end = resolved
+                if (
+                    hl_start is not None
+                    and hl_end is not None
+                    and span_start == hl_start
+                    and span_end == hl_end
+                ):
+                    applied_hl_start = hl_start
+                    applied_hl_end = hl_end
+                hl_idx = len(highlights)
+                highlights.append(
+                    HighlightSpan(index=hl_idx, char_start=span_start, char_end=span_end)
+                )
+                part_idx = _part_index_for_offset(parts, span_start)
+                p_from = loc.get("page_from") if isinstance(loc.get("page_from"), int) else None
+                p_to = loc.get("page_to") if isinstance(loc.get("page_to"), int) else p_from
+                sheet = str(loc["sheet"]).strip() if loc.get("sheet") else None
+                fragments.append(
+                    ViewerFragment(
+                        index=hl_idx,
+                        chunk_id=str(chunk.id),
+                        part=part_idx,
+                        page_from=p_from,
+                        page_to=p_to,
+                        sheet=sheet,
+                    )
+                )
 
         initial_part = fragments[0].part if fragments else 0
         initial_html = render_document_html(
@@ -271,6 +436,9 @@ class ViewerService:
             fragments=fragments,
             chunk_ids=[f.chunk_id for f in fragments],
             is_updating=active_file.replace_status == "processing",
+            hl_start=applied_hl_start,
+            hl_end=applied_hl_end,
+            message_id=applied_message_id,
         )
 
     async def get_content_part(
@@ -281,6 +449,9 @@ class ViewerService:
         *,
         part_index: int,
         raw_chunk_ids: Sequence[str] = (),
+        message_id: UUID | None = None,
+        hl_start: int | None = None,
+        hl_end: int | None = None,
         lang: str = DEFAULT_LANG,
         part_threshold: int = LONG_DOCUMENT_THRESHOLD,
         target_part_chars: int = TARGET_PART_CHARS,
@@ -305,25 +476,83 @@ class ViewerService:
         if part_index < 0 or part_index >= len(parts):
             raise ViewerNotFoundError
 
-        requested_uuids = _parse_chunk_uuids(raw_chunk_ids)
-        db_chunks = await _chunk_repo.list_by_ids_for_file(
-            session,
-            user_id,
-            file_id,
-            requested_uuids,
+        msg_citations = (
+            await _chat_repo.list_citations_for_message_and_file(
+                session,
+                user_id,
+                message_id,
+                file_id,
+            )
+            if message_id is not None
+            else []
         )
-        chunks_by_id = {c.id: c for c in db_chunks}
-        ordered_chunks = [chunks_by_id[cid] for cid in requested_uuids if cid in chunks_by_id]
 
         highlights: list[HighlightSpan] = []
-        for chunk in ordered_chunks:
-            loc = chunk.locator if isinstance(chunk.locator, dict) else {}
-            c_start = loc.get("char_start")
-            c_end = loc.get("char_end")
-            if isinstance(c_start, int) and isinstance(c_end, int) and c_start < c_end:
-                highlights.append(
-                    HighlightSpan(index=len(highlights), char_start=c_start, char_end=c_end)
+        md_len = len(markdown)
+        if msg_citations:
+            raw_entries: list[_ResolvedSpanEntry] = []
+            for mcit in msg_citations:
+                loc = mcit.chunk_locator
+                c_start = loc.get("char_start")
+                c_end = loc.get("char_end")
+                if not isinstance(c_start, int) or not isinstance(c_end, int):
+                    continue
+                resolved = resolve_highlight_span(
+                    c_start,
+                    c_end,
+                    markdown_len=md_len,
+                    hl_start=mcit.hl_start,
+                    hl_end=mcit.hl_end,
                 )
+                if resolved is not None:
+                    raw_entries.append(
+                        _ResolvedSpanEntry(
+                            char_start=resolved[0],
+                            char_end=resolved[1],
+                            chunk_id=str(mcit.chunk_id),
+                            page_from=None,
+                            page_to=None,
+                            sheet=None,
+                        )
+                    )
+            for entry in _merge_resolved_spans(raw_entries):
+                highlights.append(
+                    HighlightSpan(
+                        index=len(highlights),
+                        char_start=entry.char_start,
+                        char_end=entry.char_end,
+                    )
+                )
+        else:
+            requested_uuids = _parse_chunk_uuids(raw_chunk_ids)
+            db_chunks = await _chunk_repo.list_by_ids_for_file(
+                session,
+                user_id,
+                file_id,
+                requested_uuids,
+            )
+            chunks_by_id = {c.id: c for c in db_chunks}
+            ordered_chunks = [chunks_by_id[cid] for cid in requested_uuids if cid in chunks_by_id]
+
+            for chunk in ordered_chunks:
+                loc = chunk.locator if isinstance(chunk.locator, dict) else {}
+                c_start = loc.get("char_start")
+                c_end = loc.get("char_end")
+                if not isinstance(c_start, int) or not isinstance(c_end, int):
+                    continue
+                resolved = resolve_highlight_span(
+                    c_start,
+                    c_end,
+                    markdown_len=md_len,
+                    hl_start=hl_start,
+                    hl_end=hl_end,
+                )
+                if resolved is not None:
+                    highlights.append(
+                        HighlightSpan(
+                            index=len(highlights), char_start=resolved[0], char_end=resolved[1]
+                        )
+                    )
 
         target_part = parts[part_index]
         rendered = render_document_html(

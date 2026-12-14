@@ -101,7 +101,7 @@ def verify_and_clean_citations(
         raw_text,
     )
 
-    assigned_position_by_chunk: dict[UUID, int] = {}
+    assigned_position_by_key: dict[tuple[UUID, int | None, int | None], int] = {}
     verified: list[VerifiedCitation] = []
 
     def _replace(match: re.Match[str]) -> str:
@@ -109,16 +109,19 @@ def verify_and_clean_citations(
         hit = found_by_number.get(num)
         if hit is None:
             return ""
-        pos = assigned_position_by_chunk.get(hit.chunk_id)
+        key = (hit.chunk_id, hit.hl_start, hit.hl_end)
+        pos = assigned_position_by_key.get(key)
         if pos is None:
             pos = len(verified) + 1
-            assigned_position_by_chunk[hit.chunk_id] = pos
+            assigned_position_by_key[key] = pos
             verified.append(
                 VerifiedCitation(
                     position=pos,
                     chunk_id=hit.chunk_id,
                     file_id=hit.file_id,
                     label=hit.label,
+                    hl_start=hit.hl_start,
+                    hl_end=hit.hl_end,
                 )
             )
         return f"[{pos}]"

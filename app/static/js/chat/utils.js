@@ -128,6 +128,118 @@ export function splitCitationLabel(label) {
   return { fn: fn, loc: loc };
 }
 
+export function summarizeGroupedLocation(labels) {
+  var sheets = [];
+  var seenSheets = Object.create(null);
+  var pages = [];
+  var seenPages = Object.create(null);
+  var sections = [];
+  var seenSections = Object.create(null);
+  var pagePrefix = "";
+
+  for (var i = 0; i < labels.length; i += 1) {
+    var parts = splitCitationLabel(labels[i]);
+    var loc = parts.loc;
+    if (!loc) {
+      continue;
+    }
+    var lower = loc.toLowerCase();
+
+    if (lower.indexOf("лист ") === 0 || lower.indexOf("sheet ") === 0) {
+      var cleanSheet = loc.replace(/,\s*[A-Z]+\d+:[A-Z]+\d+\s*$/i, "").trim();
+      var sheetKey = cleanSheet.toLowerCase();
+      if (cleanSheet && !seenSheets[sheetKey]) {
+        seenSheets[sheetKey] = true;
+        sheets.push(cleanSheet);
+      }
+      continue;
+    }
+
+    if (
+      lower.indexOf("строка ") === 0 ||
+      lower.indexOf("строки ") === 0 ||
+      lower.indexOf("row ") === 0 ||
+      lower.indexOf("rows ") === 0
+    ) {
+      continue;
+    }
+
+    var pageMatch = loc.match(/^(стр\.|pp?\.?)\s+(.+)$/i);
+    if (pageMatch) {
+      if (!pagePrefix) {
+        pagePrefix = pageMatch[1];
+      }
+      var pageVal = pageMatch[2].trim();
+      if (pageVal && !seenPages[pageVal]) {
+        seenPages[pageVal] = true;
+        pages.push(pageVal);
+      }
+      continue;
+    }
+
+    var secKey = loc.toLowerCase();
+    if (!seenSections[secKey]) {
+      seenSections[secKey] = true;
+      sections.push(loc);
+    }
+  }
+
+  if (sheets.length > 0) {
+    return sheets.slice(0, 3).join(", ");
+  }
+  if (pages.length > 0) {
+    return pagePrefix + " " + pages.slice(0, 4).join(", ");
+  }
+  if (sections.length > 0) {
+    return sections.slice(0, 2).join(", ");
+  }
+  return "";
+}
+
+export function groupCitationsByFile(citations) {
+  if (!Array.isArray(citations) || citations.length === 0) {
+    return [];
+  }
+  var groups = [];
+  var byKey = Object.create(null);
+
+  for (var i = 0; i < citations.length; i += 1) {
+    var cit = citations[i];
+    if (!cit) {
+      continue;
+    }
+    var isUnavailable = Boolean(cit.unavailable || !cit.file_id || !cit.chunk_id);
+    var parts = splitCitationLabel(cit.label);
+    var fn = parts.fn || String(cit.label || "").trim();
+    var key = !isUnavailable ? "f:" + cit.file_id : "u:" + (fn || String(cit.position));
+
+    var group = byKey[key];
+    if (!group) {
+      group = {
+        index: groups.length + 1,
+        file_id: isUnavailable ? null : cit.file_id,
+        chunk_id: isUnavailable ? null : cit.chunk_id,
+        unavailable: isUnavailable,
+        fn: fn,
+        labels: [],
+        positions: [],
+        firstCitation: cit,
+      };
+      byKey[key] = group;
+      groups.push(group);
+    }
+    if (cit.label) {
+      group.labels.push(cit.label);
+    }
+    group.positions.push(cit.position);
+  }
+
+  for (var g = 0; g < groups.length; g += 1) {
+    groups[g].loc = summarizeGroupedLocation(groups[g].labels);
+  }
+  return groups;
+}
+
 export function countDistinctFiles(citations) {
   if (!Array.isArray(citations) || citations.length === 0) {
     return 0;
@@ -149,7 +261,14 @@ export function getActiveViewerTarget() {
   var path = window.location.pathname || "";
   var match = path.match(/^\/files\/([^/]+)$/);
   if (!match) {
-    return { fileId: null, chunks: Object.create(null), row: null };
+    return {
+      fileId: null,
+      chunks: Object.create(null),
+      msg: null,
+      row: null,
+      hlStart: null,
+      hlEnd: null,
+    };
   }
   var chunks = Object.create(null);
   var params = new URLSearchParams(window.location.search || "");
@@ -161,7 +280,10 @@ export function getActiveViewerTarget() {
   return {
     fileId: decodeURIComponent(match[1]),
     chunks: chunks,
+    msg: params.get("msg") || null,
     row: params.get("row") || null,
+    hlStart: params.get("hl_start") || null,
+    hlEnd: params.get("hl_end") || null,
   };
 }
 

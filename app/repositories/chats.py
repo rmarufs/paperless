@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import and_, delete, func, select, update
@@ -16,6 +16,8 @@ class CitationDraft:
     chunk_id: UUID
     label: str
     position: int
+    hl_start: int | None = None
+    hl_end: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,10 +27,21 @@ class CitationWithFile:
     chunk_id: UUID | None
     file_id: UUID | None
     label: str
+    hl_start: int | None = None
+    hl_end: int | None = None
 
     @property
     def unavailable(self) -> bool:
         return self.chunk_id is None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageFileCitation:
+    chunk_id: UUID
+    chunk_locator: dict[str, Any]
+    hl_start: int | None
+    hl_end: int | None
+    position: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +371,8 @@ class ChatRepository:
                 chunk_id=d.chunk_id,
                 label=d.label,
                 position=d.position,
+                hl_start=d.hl_start,
+                hl_end=d.hl_end,
             )
             for d in drafts
         ]
@@ -380,6 +395,8 @@ class ChatRepository:
                 MessageCitation.chunk_id,
                 Chunk.file_id,
                 MessageCitation.label,
+                MessageCitation.hl_start,
+                MessageCitation.hl_end,
             )
             .outerjoin(
                 Chunk,
@@ -402,8 +419,52 @@ class ChatRepository:
                 chunk_id=row[2],
                 file_id=row[3],
                 label=str(row[4]),
+                hl_start=row[5],
+                hl_end=row[6],
             )
             for row in result.all()
+        ]
+
+    async def list_citations_for_message_and_file(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        message_id: UUID,
+        file_id: UUID,
+    ) -> list[MessageFileCitation]:
+        stmt = (
+            select(
+                MessageCitation.chunk_id,
+                Chunk.locator,
+                MessageCitation.hl_start,
+                MessageCitation.hl_end,
+                MessageCitation.position,
+            )
+            .join(
+                Chunk,
+                and_(
+                    Chunk.id == MessageCitation.chunk_id,
+                    Chunk.user_id == user_id,
+                ),
+            )
+            .where(
+                MessageCitation.user_id == user_id,
+                MessageCitation.message_id == message_id,
+                Chunk.file_id == file_id,
+            )
+            .order_by(MessageCitation.position.asc())
+        )
+        result = await session.execute(stmt)
+        return [
+            MessageFileCitation(
+                chunk_id=row[0],
+                chunk_locator=row[1] if isinstance(row[1], dict) else {},
+                hl_start=row[2],
+                hl_end=row[3],
+                position=int(row[4]),
+            )
+            for row in result.all()
+            if row[0] is not None
         ]
 
     async def remap_citations_for_chunks(

@@ -2,11 +2,11 @@ import {
   DESKTOP_SIDE_MIN_WIDTH,
   countDistinctFiles,
   getActiveViewerTarget,
+  groupCitationsByFile,
   isEnglishOne,
   isNotInFilesMessage,
   isRussianOne,
   saveMobileScroll,
-  splitCitationLabel,
   writeSideState,
 } from "./utils.js";
 
@@ -28,10 +28,28 @@ export function createChatRenderer(ctx) {
     });
   }
 
-  function buildSourceUrl(cit) {
+  function hasValidHighlightSpan(cit) {
+    return (
+      cit &&
+      typeof cit.hl_start === "number" &&
+      typeof cit.hl_end === "number" &&
+      cit.hl_start >= 0 &&
+      cit.hl_end > cit.hl_start
+    );
+  }
+
+  function buildSourceUrl(cit, messageId) {
     var params = new URLSearchParams();
-    if (cit.chunk_id) {
-      params.set("chunk", cit.chunk_id);
+    if (messageId) {
+      params.set("msg", messageId);
+    } else {
+      if (cit.chunk_id) {
+        params.set("chunk", cit.chunk_id);
+      }
+      if (hasValidHighlightSpan(cit)) {
+        params.set("hl_start", String(cit.hl_start));
+        params.set("hl_end", String(cit.hl_end));
+      }
     }
     params.set("from", "chat");
     if (state.chatId) {
@@ -45,22 +63,31 @@ export function createChatRenderer(ctx) {
       return;
     }
     var target = getActiveViewerTarget();
-    var cards = msgsEl.querySelectorAll(".src[data-file-id][data-chunk-id]");
+    var cards = msgsEl.querySelectorAll(".src[data-file-id]");
     for (var i = 0; i < cards.length; i += 1) {
       var card = cards[i];
-      var isMatch =
-        Boolean(target.fileId) &&
-        card.getAttribute("data-file-id") === target.fileId &&
-        Boolean(target.chunks[card.getAttribute("data-chunk-id")]);
+      var cardFileId = card.getAttribute("data-file-id");
+      var cardMsgId = card.getAttribute("data-msg-id");
+      var cardChunkId = card.getAttribute("data-chunk-id");
+      var cardHlStart = card.getAttribute("data-hl-start");
+      var cardHlEnd = card.getAttribute("data-hl-end");
+      var isMatch = false;
+      if (target.fileId && cardFileId === target.fileId) {
+        if (target.msg && cardMsgId) {
+          isMatch = cardMsgId === target.msg;
+        } else if (cardChunkId && target.chunks[cardChunkId]) {
+          isMatch = cardHlStart === target.hlStart && cardHlEnd === target.hlEnd;
+        }
+      }
       card.classList.toggle("on", isMatch);
     }
   }
 
-  function openCitation(cit, clickedCard) {
+  function openCitation(cit, clickedCard, messageId) {
     if (!cit || cit.unavailable || !cit.file_id || !cit.chunk_id) {
       return;
     }
-    var targetUrl = buildSourceUrl(cit);
+    var targetUrl = buildSourceUrl(cit, messageId);
     var isDesktopSide = window.innerWidth >= DESKTOP_SIDE_MIN_WIDTH;
 
     if (mode === "full") {
@@ -85,12 +112,22 @@ export function createChatRenderer(ctx) {
     }
 
     var active = getActiveViewerTarget();
-    var targetRow = cit.row !== undefined && cit.row !== null ? String(cit.row) : null;
-    if (
-      active.fileId === cit.file_id &&
-      active.chunks[cit.chunk_id] &&
-      active.row === targetRow
-    ) {
+    var isSameTarget = false;
+    if (active.fileId === cit.file_id) {
+      if (messageId) {
+        isSameTarget = active.msg === messageId;
+      } else {
+        var targetRow = cit.row !== undefined && cit.row !== null ? String(cit.row) : null;
+        var targetHlStart = hasValidHighlightSpan(cit) ? String(cit.hl_start) : null;
+        var targetHlEnd = hasValidHighlightSpan(cit) ? String(cit.hl_end) : null;
+        isSameTarget =
+          Boolean(active.chunks[cit.chunk_id]) &&
+          active.row === targetRow &&
+          active.hlStart === targetHlStart &&
+          active.hlEnd === targetHlEnd;
+      }
+    }
+    if (isSameTarget) {
       var mark = document.querySelector("mark.hl");
       if (mark) {
         mark.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -138,53 +175,69 @@ export function createChatRenderer(ctx) {
     return statusEl;
   }
 
-  function buildSourcesContainer(citations) {
+  function buildSourcesContainer(citations, messageId) {
     var listEl = document.createElement("div");
     listEl.className = "srcs";
     var active = getActiveViewerTarget();
+    var groups = groupCitationsByFile(citations);
 
-    for (var i = 0; i < citations.length; i += 1) {
-      var cit = citations[i];
-      var parts = splitCitationLabel(cit.label);
-      var isUnavailable = Boolean(cit.unavailable || !cit.file_id || !cit.chunk_id);
+    for (var i = 0; i < groups.length; i += 1) {
+      var group = groups[i];
+      var cit = group.firstCitation;
+      var isUnavailable = group.unavailable;
       var cardEl = document.createElement(isUnavailable ? "div" : "button");
       if (!isUnavailable) {
         cardEl.type = "button";
       }
       cardEl.className = "src" + (isUnavailable ? " is-unavailable" : "");
-      cardEl.setAttribute("data-citation-pos", String(cit.position));
+      cardEl.setAttribute("data-citation-pos", String(group.positions[0]));
 
       if (!isUnavailable) {
-        cardEl.setAttribute("data-file-id", cit.file_id);
-        cardEl.setAttribute("data-chunk-id", cit.chunk_id);
-        if (active.fileId === cit.file_id && active.chunks[cit.chunk_id]) {
+        cardEl.setAttribute("data-file-id", group.file_id);
+        if (messageId) {
+          cardEl.setAttribute("data-msg-id", messageId);
+        } else {
+          cardEl.setAttribute("data-chunk-id", group.chunk_id);
+          var cardHlStart = hasValidHighlightSpan(cit) ? String(cit.hl_start) : null;
+          var cardHlEnd = hasValidHighlightSpan(cit) ? String(cit.hl_end) : null;
+          if (cardHlStart !== null && cardHlEnd !== null) {
+            cardEl.setAttribute("data-hl-start", cardHlStart);
+            cardEl.setAttribute("data-hl-end", cardHlEnd);
+          }
+        }
+        var isActive =
+          active.fileId === group.file_id &&
+          (messageId
+            ? active.msg === messageId
+            : Boolean(active.chunks[group.chunk_id]));
+        if (isActive) {
           cardEl.classList.add("on");
         }
-        (function (citationObj, btnEl) {
+        (function (citationObj, btnEl, msgId) {
           btnEl.addEventListener("click", function () {
-            openCitation(citationObj, btnEl);
+            openCitation(citationObj, btnEl, msgId);
           });
-        })(cit, cardEl);
+        })(cit, cardEl, messageId);
       } else {
         cardEl.setAttribute("aria-disabled", "true");
       }
 
       var numEl = document.createElement("span");
       numEl.className = "n";
-      numEl.textContent = String(cit.position);
+      numEl.textContent = String(group.index);
 
       var txEl = document.createElement("span");
       txEl.className = "tx";
 
       var fnEl = document.createElement("span");
       fnEl.className = "fn";
-      fnEl.textContent = parts.fn || cit.label;
+      fnEl.textContent = group.fn || cit.label;
 
       var locEl = document.createElement("span");
       locEl.className = "loc";
       locEl.textContent = isUnavailable
         ? tr("chat.citation.unavailable")
-        : parts.loc;
+        : group.loc;
 
       txEl.appendChild(fnEl);
       if (locEl.textContent) {
@@ -198,7 +251,7 @@ export function createChatRenderer(ctx) {
     return listEl;
   }
 
-  function wireInlineCitations(containerEl, citations, srcsEl) {
+  function wireInlineCitations(containerEl, citations, srcsEl, messageId) {
     var byPos = Object.create(null);
     for (var i = 0; i < citations.length; i += 1) {
       byPos[String(citations[i].position)] = citations[i];
@@ -212,10 +265,11 @@ export function createChatRenderer(ctx) {
         return;
       }
       btn.addEventListener("click", function () {
-        var card = srcsEl
-          ? srcsEl.querySelector('.src[data-citation-pos="' + pos + '"]')
-          : null;
-        openCitation(cit, card);
+        var card = null;
+        if (srcsEl && cit.file_id) {
+          card = srcsEl.querySelector('.src[data-file-id="' + cit.file_id + '"]');
+        }
+        openCitation(cit, card, messageId);
       });
     });
   }
@@ -259,14 +313,15 @@ export function createChatRenderer(ctx) {
     }
     answerEl.appendChild(contentEl);
 
+    var messageId = payload.id || payload.message_id || null;
     var srcsEl = null;
     if (citations.length > 0) {
-      srcsEl = buildSourcesContainer(citations);
+      srcsEl = buildSourcesContainer(citations, messageId);
       if (animateSources) {
         srcsEl.classList.add("is-entering");
       }
       answerEl.appendChild(srcsEl);
-      wireInlineCitations(contentEl, citations, srcsEl);
+      wireInlineCitations(contentEl, citations, srcsEl, messageId);
     }
 
     turnEl.appendChild(answerEl);

@@ -250,6 +250,9 @@ async def file_viewer_page(
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     viewer_service: Annotated[ViewerService, Depends(get_viewer_service)],
     chunk: Annotated[list[str] | None, Query()] = None,
+    msg: Annotated[str | None, Query()] = None,
+    hl_start: Annotated[int | None, Query(ge=0)] = None,
+    hl_end: Annotated[int | None, Query(ge=1)] = None,
     sheet: Annotated[str | None, Query()] = None,
     row: Annotated[int | None, Query(ge=1)] = None,
     from_source: Annotated[str | None, Query(alias="from")] = None,
@@ -274,6 +277,13 @@ async def file_viewer_page(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
+    parsed_msg_id: UUID | None = None
+    if msg:
+        try:
+            parsed_msg_id = UUID(msg)
+        except ValueError:
+            parsed_msg_id = None
+
     opened_from: Literal["files", "chat"] = "chat" if from_source == "chat" else "files"
     try:
         doc = await viewer_service.open_document(
@@ -281,6 +291,9 @@ async def file_viewer_page(
             user.user_id,
             parsed_file_id,
             raw_chunk_ids=chunk or (),
+            message_id=parsed_msg_id,
+            hl_start=hl_start,
+            hl_end=hl_end,
             fallback_sheet=sheet,
             fallback_row=row,
             opened_from=opened_from,
@@ -309,6 +322,9 @@ async def file_viewer_page(
         "totalParts": doc.total_parts,
         "initialPart": doc.initial_part,
         "chunkIds": doc.chunk_ids,
+        "messageId": doc.message_id,
+        "hlStart": doc.hl_start,
+        "hlEnd": doc.hl_end,
         "fragments": [
             {
                 "index": f.index,

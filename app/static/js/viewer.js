@@ -119,9 +119,22 @@
   function buildPartUrl(partIndex) {
     var params = new URLSearchParams();
     params.set("part", String(partIndex));
-    chunkIds.forEach(function (cid) {
-      params.append("chunk", cid);
-    });
+    if (state.messageId) {
+      params.set("msg", state.messageId);
+    } else {
+      chunkIds.forEach(function (cid) {
+        params.append("chunk", cid);
+      });
+      if (
+        typeof state.hlStart === "number" &&
+        typeof state.hlEnd === "number" &&
+        state.hlStart >= 0 &&
+        state.hlEnd > state.hlStart
+      ) {
+        params.set("hl_start", String(state.hlStart));
+        params.set("hl_end", String(state.hlEnd));
+      }
+    }
     return "/api/files/" + encodeURIComponent(state.fileId) + "/content?" + params.toString();
   }
 

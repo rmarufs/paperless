@@ -43,6 +43,7 @@ from app.services.chat.rendering import (
 )
 from app.services.chat.sse import _iter_llm_with_disconnect, format_sse_event
 from app.services.chat.tools import (
+    CitationKey,
     _tool_signature,
     build_tool_status_event,
     execute_tool_call,
@@ -311,6 +312,8 @@ class ChatService:
                         chunk_id=cit.chunk_id,
                         label=cit.label,
                         position=cit.position,
+                        hl_start=cit.hl_start,
+                        hl_end=cit.hl_end,
                     )
                     for cit in citations
                 ],
@@ -360,7 +363,7 @@ class ChatService:
                 ready_files_count = await _file_repo.count_ready_by_user(count_session, user_id)
 
             found_by_number: dict[int, SearchHit] = {}
-            chunk_to_number: dict[UUID, int] = {}
+            chunk_to_number: dict[CitationKey, int] = {}
             distinct_search_keys: set[tuple[str, str]] = set()
             tool_calls_used = 0
             nudges_used = 0
@@ -524,6 +527,8 @@ class ChatService:
                             "file_id": str(cit.file_id),
                             "label": cit.label,
                             "unavailable": False,
+                            "hl_start": cit.hl_start,
+                            "hl_end": cit.hl_end,
                         }
                         for cit in verified_citations
                     ],

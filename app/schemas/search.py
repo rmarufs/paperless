@@ -13,6 +13,8 @@ class SearchHit(BaseModel):
     locator: dict[str, Any]
     rank: float
     label: str
+    hl_start: int | None = None
+    hl_end: int | None = None
 
 
 class SearchResult(BaseModel):
@@ -87,6 +89,8 @@ class TableQueryRow(BaseModel):
     file_format: str
     locator: dict[str, Any] = Field(default_factory=dict)
     label: str = ""
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 class TableQueryResult(BaseModel):

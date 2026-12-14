@@ -201,6 +201,8 @@ async def get_chat_detail(
                         file_id=cit.file_id,
                         label=cit.label,
                         unavailable=cit.unavailable,
+                        hl_start=cit.hl_start,
+                        hl_end=cit.hl_end,
                     )
                     for cit in msg_citations
                 ],

@@ -4,7 +4,7 @@ from app.db.models.file import File
 
 LONG_DOCUMENT_THRESHOLD = 200_000
 TARGET_PART_CHARS = 100_000
-MAX_HIGHLIGHT_FRAGMENTS = 64
+MAX_HIGHLIGHT_FRAGMENTS = 200
 
 _SHEET_HEADING_PREFIX = "Лист: "
 
@@ -77,3 +77,6 @@ class ViewerDocument:
     fragments: list[ViewerFragment]
     chunk_ids: list[str]
     is_updating: bool
+    hl_start: int | None = None
+    hl_end: int | None = None
+    message_id: str | None = None

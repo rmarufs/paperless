@@ -91,6 +91,11 @@ class MessageCitation(Base):
             name="fk_message_citations_message_id_user_id",
             ondelete="CASCADE",
         ),
+        CheckConstraint(
+            "(hl_start IS NULL AND hl_end IS NULL) OR "
+            "(hl_start IS NOT NULL AND hl_end IS NOT NULL AND hl_start >= 0 AND hl_end > hl_start)",
+            name="ck_message_citations_hl_span",
+        ),
         Index("ix_message_citations_user_id", "user_id"),
         {"schema": APP_SCHEMA},
     )
@@ -110,6 +115,8 @@ class MessageCitation(Base):
     )
     label: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+    hl_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hl_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
