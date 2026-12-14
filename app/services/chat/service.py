@@ -26,6 +26,7 @@ from app.repositories.chats import (
     CitationDraft,
     CitationWithFile,
 )
+from app.repositories.file_contents import FileContentRepository
 from app.repositories.files import FileRepository
 from app.repositories.llm_usage import LLMUsageRepository
 from app.schemas.search import SearchHit
@@ -67,6 +68,7 @@ from app.services.search import SearchService
 logger = logging.getLogger(__name__)
 
 _chat_repo = ChatRepository()
+_content_repo = FileContentRepository()
 _file_repo = FileRepository()
 _usage_repo = LLMUsageRepository()
 
@@ -488,9 +490,29 @@ class ChatService:
                     )
 
             raw_answer = "".join(final_text_parts)
+            text_file_ids = list(
+                {
+                    hit.file_id
+                    for hit in found_by_number.values()
+                    if hit.hl_start is None
+                    and hit.hl_end is None
+                    and hit.file_format in ("pdf", "docx", "doc", "txt")
+                }
+            )
+            markdown_by_file: dict[UUID, str] = {}
+            if text_file_ids:
+                async with session_factory() as md_session:
+                    await set_rls_user(md_session, user_id)
+                    markdown_by_file = await _content_repo.get_markdown_by_file_ids(
+                        md_session,
+                        user_id,
+                        text_file_ids,
+                    )
+
             clean_text, verified_citations = verify_and_clean_citations(
                 raw_answer,
                 found_by_number,
+                markdown_by_file=markdown_by_file,
             )
             if not clean_text:
                 clean_text = t("chat.not_in_files", lang)

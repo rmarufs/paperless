@@ -9,6 +9,7 @@ from markdown_it import MarkdownIt
 from app.core.i18n import DEFAULT_LANG, t
 from app.repositories.chats import CitationWithFile
 from app.schemas.search import SearchHit
+from app.services.chat.passage import extract_claim_around_marker, select_best_passage
 from app.services.chat.types import (
     MAX_CHAT_PREVIEW_LENGTH,
     MAX_CHAT_TITLE_LENGTH,
@@ -90,9 +91,14 @@ def make_chat_title(question: str) -> str:
     return prefix.rstrip()
 
 
+_TEXT_CITATION_FORMATS: frozenset[str] = frozenset({"pdf", "docx", "doc", "txt"})
+
+
 def verify_and_clean_citations(
     raw_text: str,
     found_by_number: dict[int, SearchHit],
+    *,
+    markdown_by_file: dict[UUID, str] | None = None,
 ) -> tuple[str, list[VerifiedCitation]]:
     """Keep only [n] markers backed by hits from this answer; strip all others."""
     # Expand "[1, 2]" into "[1] [2]" so every index is validated individually.
@@ -109,7 +115,25 @@ def verify_and_clean_citations(
         hit = found_by_number.get(num)
         if hit is None:
             return ""
-        key = (hit.chunk_id, hit.hl_start, hit.hl_end)
+
+        hl_start = hit.hl_start
+        hl_end = hit.hl_end
+        if (
+            hl_start is None
+            and hl_end is None
+            and markdown_by_file is not None
+            and hit.file_format in _TEXT_CITATION_FORMATS
+        ):
+            file_md = markdown_by_file.get(hit.file_id)
+            c_start = hit.locator.get("char_start")
+            c_end = hit.locator.get("char_end")
+            if file_md and isinstance(c_start, int) and isinstance(c_end, int):
+                claim = extract_claim_around_marker(expanded, match.start(), match.end())
+                span = select_best_passage(claim, file_md, c_start, c_end)
+                if span is not None:
+                    hl_start, hl_end = span
+
+        key = (hit.chunk_id, hl_start, hl_end)
         pos = assigned_position_by_key.get(key)
         if pos is None:
             pos = len(verified) + 1
@@ -120,8 +144,8 @@ def verify_and_clean_citations(
                     chunk_id=hit.chunk_id,
                     file_id=hit.file_id,
                     label=hit.label,
-                    hl_start=hit.hl_start,
-                    hl_end=hit.hl_end,
+                    hl_start=hl_start,
+                    hl_end=hl_end,
                 )
             )
         return f"[{pos}]"
