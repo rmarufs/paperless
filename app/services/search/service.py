@@ -26,6 +26,7 @@ from app.schemas.search import (
     SearchHit,
     SearchResult,
     TableFilter,
+    TableMatchedSpan,
     TableQueryResult,
     TableQueryRow,
 )
@@ -48,6 +49,7 @@ from app.services.search.table_query import (
     _find_chunk_for_row,
     _match_column_index,
 )
+from app.services.viewer.types import MAX_HIGHLIGHT_FRAGMENTS
 
 _search_repo = SearchRepository()
 
@@ -536,6 +538,25 @@ class SearchService:
                 )
             )
 
+        all_matched_spans: list[TableMatchedSpan] = []
+        for m_row_num, _m_vals, m_start, m_end in matched_entries[:MAX_HIGHLIGHT_FRAGMENTS]:
+            if m_start is None or m_end is None or not (0 <= m_start < m_end):
+                continue
+            m_chunk = _find_chunk_for_row(
+                payload.chunks,
+                sheet_name=selected_table.sheet_name,
+                row_num=m_row_num,
+                char_start=m_start,
+            )
+            if m_chunk is not None:
+                all_matched_spans.append(
+                    TableMatchedSpan(
+                        chunk_id=m_chunk.id,
+                        hl_start=m_start,
+                        hl_end=m_end,
+                    )
+                )
+
         hints: list[str] = []
         if total_matched == 0 and resolved_filters:
             for col_idx, col_name, _ in resolved_filters[:3]:
@@ -557,6 +578,7 @@ class SearchService:
             shown=len(result_rows),
             offset=clamped_offset,
             rows=result_rows,
+            all_matched_spans=all_matched_spans,
             matched_filters=matched_filter_descs,
             hints=hints,
         )

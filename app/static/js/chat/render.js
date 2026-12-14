@@ -254,7 +254,17 @@ export function createChatRenderer(ctx) {
   function wireInlineCitations(containerEl, citations, srcsEl, messageId) {
     var byPos = Object.create(null);
     for (var i = 0; i < citations.length; i += 1) {
-      byPos[String(citations[i].position)] = citations[i];
+      var candidate = citations[i];
+      var key = String(candidate.position);
+      if (
+        !byPos[key] ||
+        ((byPos[key].unavailable || !byPos[key].file_id || !byPos[key].chunk_id) &&
+          !candidate.unavailable &&
+          candidate.file_id &&
+          candidate.chunk_id)
+      ) {
+        byPos[key] = candidate;
+      }
     }
     containerEl.querySelectorAll("button.ref[data-citation-pos]").forEach(function (btn) {
       var pos = btn.getAttribute("data-citation-pos");

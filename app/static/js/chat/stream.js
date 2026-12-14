@@ -1,6 +1,8 @@
+import { buildSanitizedStreamFragment } from "./markdown.js";
 import {
   MAX_CHARS,
   getCookie,
+  getLang,
   prefersReducedMotion,
   writeSideState,
 } from "./utils.js";
@@ -72,7 +74,9 @@ export function createChatStreamer(ctx) {
 
     var BASE_TYPEWRITER_CPS = 60;
     var MAX_TYPEWRITER_LAG_SEC = 1.5;
+    var RENDER_THROTTLE_MS = 65;
     var reducedMotion = prefersReducedMotion();
+    var tableAriaLabel = getLang() === "en" ? "Document table" : "Таблица документа";
 
     renderer.clearFailedTurn();
     setMessagesVisible(true);
@@ -100,9 +104,6 @@ export function createChatStreamer(ctx) {
     answerEl.hidden = true;
     var streamContentEl = document.createElement("div");
     streamContentEl.className = "a-content is-streaming";
-    var streamTextEl = document.createElement("span");
-    streamTextEl.className = "stream-text";
-    streamContentEl.appendChild(streamTextEl);
     var cursorEl = null;
     if (!reducedMotion) {
       cursorEl = document.createElement("span");
@@ -117,6 +118,8 @@ export function createChatStreamer(ctx) {
 
     var queuedText = "";
     var displayedCount = 0;
+    var renderedCount = -1;
+    var lastRenderTs = 0;
     var carry = 0;
     var rafId = null;
     var lastFrameTs = 0;
@@ -126,6 +129,33 @@ export function createChatStreamer(ctx) {
     var stopped = false;
     var hadError = false;
     var createdChatId = state.chatId;
+
+    function paintStreamingMarkdown(nowTs, forcePaint) {
+      if (renderedCount === displayedCount) {
+        return;
+      }
+      if (!forcePaint && lastRenderTs > 0 && nowTs - lastRenderTs < RENDER_THROTTLE_MS) {
+        return;
+      }
+      lastRenderTs = nowTs;
+      renderedCount = displayedCount;
+
+      var wasAutoScroll = state.autoScroll;
+      var savedScrollTop = msgsEl ? msgsEl.scrollTop : 0;
+      var activeCursor = !finalized && !stopped ? cursorEl : null;
+      var frag = buildSanitizedStreamFragment(
+        queuedText.slice(0, displayedCount),
+        activeCursor,
+        { tableAriaLabel: tableAriaLabel }
+      );
+      streamContentEl.replaceChildren(frag);
+
+      if (wasAutoScroll) {
+        scrollToBottom(false);
+      } else if (msgsEl) {
+        msgsEl.scrollTop = savedScrollTop;
+      }
+    }
 
     function dismissPending(immediate) {
       if (pendingHideTimer !== null) {
@@ -219,9 +249,10 @@ export function createChatStreamer(ctx) {
             nextCount += 1;
           }
           displayedCount = nextCount;
-          streamTextEl.textContent = queuedText.slice(0, displayedCount);
-          scrollToBottom(false);
+          paintStreamingMarkdown(ts, displayedCount >= queuedText.length);
         }
+      } else if (renderedCount !== displayedCount) {
+        paintStreamingMarkdown(ts, true);
       }
 
       if (displayedCount < queuedText.length) {
@@ -339,8 +370,10 @@ export function createChatStreamer(ctx) {
             queuedText += payload.text;
             if (reducedMotion) {
               displayedCount = queuedText.length;
-              streamTextEl.textContent = queuedText;
-              scrollToBottom(false);
+              paintStreamingMarkdown(
+                typeof performance !== "undefined" ? performance.now() : Date.now(),
+                false
+              );
             } else {
               scheduleTypewriter();
             }

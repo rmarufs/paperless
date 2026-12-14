@@ -231,7 +231,9 @@ export function groupCitationsByFile(citations) {
     if (cit.label) {
       group.labels.push(cit.label);
     }
-    group.positions.push(cit.position);
+    if (group.positions.indexOf(cit.position) === -1) {
+      group.positions.push(cit.position);
+    }
   }
 
   for (var g = 0; g < groups.length; g += 1) {

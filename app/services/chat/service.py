@@ -33,6 +33,7 @@ from app.schemas.search import SearchHit
 from app.services.chat.prompts import (
     CHAT_TOOLS,
     _looks_like_not_found,
+    build_no_relevant_fragments_notice,
     build_premature_refusal_nudge,
     build_system_prompt,
 )
@@ -78,6 +79,23 @@ def _utc_day_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
     day_start = current.replace(hour=0, minute=0, second=0, microsecond=0)
     day_end = day_start + timedelta(days=1)
     return day_start, day_end
+
+
+def should_inject_no_relevant_notice(
+    *,
+    found_hits_count: int,
+    distinct_searches_count: int,
+    tool_calls_used: int,
+    list_files_used: bool,
+    table_query_used: bool,
+) -> bool:
+    """Decide whether to inject an explicit 'no relevant excerpts' guard into context."""
+    if found_hits_count > 0 or list_files_used or table_query_used:
+        return False
+    return (
+        distinct_searches_count >= MIN_SEARCHES_BEFORE_NOT_FOUND
+        or tool_calls_used >= MAX_TOOL_CALLS_PER_ANSWER
+    )
 
 
 class ChatService:
@@ -369,6 +387,8 @@ class ChatService:
             distinct_search_keys: set[tuple[str, str]] = set()
             tool_calls_used = 0
             nudges_used = 0
+            list_files_used = False
+            table_query_used = False
             total_prompt_tokens = 0
             total_completion_tokens = 0
             total_calls = 0
@@ -391,6 +411,8 @@ class ChatService:
                     allow_tools
                     and ready_files_count > 0
                     and len(found_by_number) == 0
+                    and not list_files_used
+                    and not table_query_used
                     and len(distinct_search_keys) < MIN_SEARCHES_BEFORE_NOT_FOUND
                     and nudges_used < MAX_PREMATURE_REFUSAL_NUDGES
                 )
@@ -466,6 +488,10 @@ class ChatService:
 
                     tool_calls_used += 1
                     distinct_search_keys.add(_tool_signature(tc))
+                    if tc.name == "list_files":
+                        list_files_used = True
+                    elif tc.name == "query_table":
+                        table_query_used = True
 
                     status_payload = build_tool_status_event(tc, lang=lang)
                     if status_payload is not None:
@@ -488,6 +514,19 @@ class ChatService:
                             "content": tool_result,
                         }
                     )
+
+                if llm_messages and llm_messages[-1].get("role") == "tool":
+                    if should_inject_no_relevant_notice(
+                        found_hits_count=len(found_by_number),
+                        distinct_searches_count=len(distinct_search_keys),
+                        tool_calls_used=tool_calls_used,
+                        list_files_used=list_files_used,
+                        table_query_used=table_query_used,
+                    ):
+                        llm_messages[-1]["content"] = (
+                            f"{llm_messages[-1]['content']}\n\n"
+                            f"{build_no_relevant_fragments_notice(lang)}"
+                        )
 
             raw_answer = "".join(final_text_parts)
             text_file_ids = list(

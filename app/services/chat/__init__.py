@@ -1,8 +1,10 @@
 from app.services.chat.prompts import (
     CHAT_TOOLS,
     GET_FILE_STRUCTURE_TOOL,
+    LIST_FILES_TOOL,
     QUERY_TABLE_TOOL,
     SEARCH_DOCUMENTS_TOOL,
+    build_no_relevant_fragments_notice,
     build_system_prompt,
 )
 from app.services.chat.rendering import (
@@ -43,6 +45,7 @@ __all__ = [
     "ChatServiceError",
     "GET_FILE_STRUCTURE_TOOL",
     "HISTORY_CONTEXT_LIMIT",
+    "LIST_FILES_TOOL",
     "MAX_CHATS_PER_USER",
     "MAX_CHAT_PREVIEW_LENGTH",
     "MAX_CHAT_TITLE_LENGTH",
@@ -58,6 +61,7 @@ __all__ = [
     "SEARCH_DOCUMENTS_TOOL",
     "SEARCH_RESULTS_PER_CALL",
     "VerifiedCitation",
+    "build_no_relevant_fragments_notice",
     "build_system_prompt",
     "format_sse_event",
     "make_chat_preview",

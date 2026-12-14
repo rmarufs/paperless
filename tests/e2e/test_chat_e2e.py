@@ -629,3 +629,110 @@ def test_chat_inline_rename_waits_for_patch_and_handles_error(
         page.unroute(patch_pattern)
 
     run_in_playwright(_scenario)
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        (1440, 900),
+        (390, 844),
+    ],
+)
+def test_chat_table_uniform_typography_scroll_and_live_markdown_stream(
+    live_server_url: str,
+    live_fake_auth: FakeAuthProvider,
+    live_fake_llm: FakeLLMProvider,
+    run_in_playwright: PlaywrightRunner,
+    width: int,
+    height: int,
+) -> None:
+    from app.integrations.llm import LLMToolCall
+
+    email = f"chat_tbl_md_{width}_{uuid4().hex[:8]}@example.com"
+    live_fake_llm.reset()
+
+    table_answer = (
+        "## Итоги проверки\n\n"
+        "- **Проверено записей:** 2\n\n"
+        "| Код | ФИО сотрудника | Отдел | Статус оплаты | Сумма | Комментарий |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| `0147` | **Иванов С. П.** | Бухгалтерия | Оплачено [1] | 45 000 | Без замечаний |\n"
+        "| 0148 | Петрова А. В. | Юридический | Ожидание | 32 000 | Проверка акта |"
+    )
+
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": width, "height": height})
+        page.emulate_media(color_scheme="light", reduced_motion="no-preference")
+        _login_fresh_user(page, live_server_url, live_fake_auth, email)
+        _upload_and_wait_ready(page, live_server_url, FILES_DIR / "sample_utf8.txt")
+
+        live_fake_llm.set_steps(
+            [
+                FakeLLMStep(
+                    tool_calls=(
+                        LLMToolCall(
+                            call_id="t1",
+                            name="search_documents",
+                            arguments={"query": "памятка"},
+                        ),
+                    )
+                ),
+                FakeLLMStep(text_chunks=(table_answer,)),
+            ]
+        )
+
+        page.goto(f"{live_server_url}/chat", wait_until="networkidle")
+        input_el = page.locator("#chat-full-root [data-chat-input]")
+        input_el.fill("Покажи таблицу итогов")
+        input_el.press("Enter")
+
+        # While streaming, Markdown tags (h2 / strong) render directly without raw '##'
+        page.wait_for_function(
+            "() => Boolean(document.querySelector('#chat-full-root .a-content h2'))",
+            timeout=10000,
+        )
+
+        # Wait for completed turn with table and citation button [1]
+        page.locator("#chat-full-root .doc-table-wrap table").wait_for(
+            state="visible",
+            timeout=15000,
+        )
+        page.wait_for_function(
+            "() => document.querySelector('#chat-full-root [data-chat-send]')"
+            "?.getAttribute('data-state') === 'send'",
+            timeout=10000,
+        )
+
+        metrics = page.evaluate(
+            """() => {
+                const wrap = document.querySelector("#chat-full-root .doc-table-wrap");
+                const cells = Array.from(wrap.querySelectorAll("th, td"));
+                const codeEl = wrap.querySelector("td code");
+                const rows = Array.from(wrap.querySelectorAll("tbody tr"));
+                const fontSizes = cells.map((el) => getComputedStyle(el).fontSize);
+                const lineHeights = cells.map((el) => getComputedStyle(el).lineHeight);
+                return {
+                    uniqueFontSizes: Array.from(new Set(fontSizes)),
+                    uniqueLineHeights: Array.from(new Set(lineHeights)),
+                    codeFontSize: codeEl ? getComputedStyle(codeEl).fontSize : null,
+                    codeLineHeight: codeEl ? getComputedStyle(codeEl).lineHeight : null,
+                    row0Height: rows[0].getBoundingClientRect().height,
+                    row1Height: rows[1].getBoundingClientRect().height,
+                    wrapOverflowX: getComputedStyle(wrap).overflowX,
+                    wrapClientWidth: wrap.clientWidth,
+                    wrapScrollWidth: wrap.scrollWidth,
+                };
+            }"""
+        )
+
+        assert len(metrics["uniqueFontSizes"]) == 1
+        assert len(metrics["uniqueLineHeights"]) == 1
+        assert metrics["codeFontSize"] == metrics["uniqueFontSizes"][0]
+        assert metrics["codeLineHeight"] == metrics["uniqueLineHeights"][0]
+        assert abs(metrics["row0Height"] - metrics["row1Height"]) <= 1.5
+        assert metrics["wrapOverflowX"] == "auto"
+        assert not _has_horizontal_scroll(page)
+        if width == 390:
+            assert metrics["wrapScrollWidth"] > metrics["wrapClientWidth"]
+
+    run_in_playwright(_scenario)

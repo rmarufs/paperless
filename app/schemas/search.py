@@ -4,6 +4,12 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
+class TableMatchedSpan(BaseModel):
+    chunk_id: UUID
+    hl_start: int
+    hl_end: int
+
+
 class SearchHit(BaseModel):
     chunk_id: UUID
     file_id: UUID
@@ -15,6 +21,7 @@ class SearchHit(BaseModel):
     label: str
     hl_start: int | None = None
     hl_end: int | None = None
+    sibling_spans: list[TableMatchedSpan] = Field(default_factory=list)
 
 
 class SearchResult(BaseModel):
@@ -104,6 +111,7 @@ class TableQueryResult(BaseModel):
     shown: int = 0
     offset: int = 0
     rows: list[TableQueryRow] = Field(default_factory=list)
+    all_matched_spans: list[TableMatchedSpan] = Field(default_factory=list)
     matched_filters: list[str] = Field(default_factory=list)
     hints: list[str] = Field(default_factory=list)
     error: str | None = None

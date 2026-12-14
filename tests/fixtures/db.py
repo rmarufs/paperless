@@ -143,7 +143,8 @@ async def _truncate_all_app_tables(owner_url: str) -> None:
                     "app.file_contents, "
                     "app.files, "
                     "app.collections, "
-                    "app.profiles "
+                    "app.profiles, "
+                    "app.guest_signups "
                     "CASCADE"
                 )
             )

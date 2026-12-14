@@ -409,7 +409,12 @@ class ChatRepository:
                 MessageCitation.user_id == user_id,
                 MessageCitation.message_id.in_(list(message_ids)),
             )
-            .order_by(MessageCitation.message_id.asc(), MessageCitation.position.asc())
+            .order_by(
+                MessageCitation.message_id.asc(),
+                MessageCitation.position.asc(),
+                MessageCitation.hl_start.asc().nulls_first(),
+                MessageCitation.id.asc(),
+            )
         )
         result = await session.execute(stmt)
         return [
@@ -452,7 +457,11 @@ class ChatRepository:
                 MessageCitation.message_id == message_id,
                 Chunk.file_id == file_id,
             )
-            .order_by(MessageCitation.position.asc())
+            .order_by(
+                MessageCitation.position.asc(),
+                MessageCitation.hl_start.asc().nulls_first(),
+                MessageCitation.id.asc(),
+            )
         )
         result = await session.execute(stmt)
         return [

@@ -173,9 +173,43 @@ async def test_migrations_upgrade_downgrade_upgrade() -> None:
                 "messages",
                 "message_citations",
                 "llm_usage",
+                "guest_signups",
             }
     finally:
         await owner_engine.dispose()
+
+
+# guest_signups intentionally has no RLS: it stores only a salted IP hash and a timestamp,
+# has no user_id, and is written before any user exists (guest creation rate limit).
+_TABLES_WITHOUT_RLS = frozenset({"guest_signups"})
+
+
+async def test_all_app_tables_have_forced_rls_except_explicit_exceptions(
+    migrated_test_db: None,
+) -> None:
+    _ = migrated_test_db
+    owner_engine = create_async_engine(settings.TEST_MIGRATION_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with owner_engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity "
+                        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE n.nspname = 'app' AND c.relkind = 'r'"
+                    )
+                )
+            ).all()
+    finally:
+        await owner_engine.dispose()
+
+    assert rows
+    for relname, rls_enabled, rls_forced in rows:
+        if relname in _TABLES_WITHOUT_RLS:
+            assert rls_enabled is False, relname
+            continue
+        assert rls_enabled is True, relname
+        assert rls_forced is True, relname
 
 
 async def test_migrations_pass_when_app_role_already_exists() -> None:

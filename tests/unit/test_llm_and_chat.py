@@ -604,3 +604,164 @@ def test_fake_llm_search_mode_forbidden_in_production() -> None:
             FAKE_LLM_MODE="search",
             SECRET_KEY="a" * 40,
         )
+
+
+def test_system_prompt_and_chat_tools_include_list_files_and_concise_rules() -> None:
+    from app.services.chat import CHAT_TOOLS, LIST_FILES_TOOL, build_system_prompt
+
+    tool_names = [item["function"]["name"] for item in CHAT_TOOLS]
+    assert "list_files" in tool_names
+    assert LIST_FILES_TOOL in CHAT_TOOLS
+
+    ru_prompt = build_system_prompt("ru")
+    en_prompt = build_system_prompt("en")
+    assert "list_files" in ru_prompt
+    assert "В ваших файлах этого нет." in ru_prompt
+    assert "Без вступлений" in ru_prompt
+    assert "list_files" in en_prompt
+    assert "This is not in your files." in en_prompt
+
+
+def test_low_relevance_hits_trigger_no_relevant_excerpts_guard() -> None:
+    from app.schemas.search import SearchResult
+    from app.services.chat.prompts import build_no_relevant_fragments_notice
+    from app.services.chat.service import should_inject_no_relevant_notice
+    from app.services.chat.tools import CitationKey, _format_search_result
+    from app.services.search import MIN_RELEVANT_HIT_SCORE
+
+    weak_hit = SearchHit(
+        chunk_id=uuid4(),
+        file_id=uuid4(),
+        file_title="Случайный.txt",
+        file_format="txt",
+        content="Случайное совпадение префикса",
+        locator={"kind": "section", "heading": ""},
+        rank=MIN_RELEVANT_HIT_SCORE * 0.5,
+        label="Случайный.txt",
+    )
+    found_by_num: dict[int, SearchHit] = {}
+    chunk_to_num: dict[CitationKey, int] = {}
+
+    out_ru = _format_search_result(
+        SearchResult(hits=[weak_hit], total_found=1, shown=1, mode="relaxed_fuzzy"),
+        found_by_num,
+        chunk_to_num,
+        lang="ru",
+    )
+    assert "[РЕЛЕВАНТНЫХ ФРАГМЕНТОВ НЕ НАЙДЕНО]" in out_ru
+    assert "В ваших файлах этого нет." in out_ru
+    assert found_by_num == {}
+
+    strong_hit = weak_hit.model_copy(update={"rank": MIN_RELEVANT_HIT_SCORE * 2.0})
+    out_ok = _format_search_result(
+        SearchResult(hits=[strong_hit], total_found=1, shown=1, mode="hybrid"),
+        found_by_num,
+        chunk_to_num,
+        lang="ru",
+    )
+    assert "[1] Случайный.txt" in out_ok
+    assert 1 in found_by_num
+
+    # Decision helper for injecting the final context notice
+    assert (
+        should_inject_no_relevant_notice(
+            found_hits_count=0,
+            distinct_searches_count=3,
+            tool_calls_used=3,
+            list_files_used=False,
+            table_query_used=False,
+        )
+        is True
+    )
+    assert (
+        should_inject_no_relevant_notice(
+            found_hits_count=0,
+            distinct_searches_count=1,
+            tool_calls_used=1,
+            list_files_used=False,
+            table_query_used=False,
+        )
+        is False
+    )
+    assert (
+        should_inject_no_relevant_notice(
+            found_hits_count=0,
+            distinct_searches_count=3,
+            tool_calls_used=3,
+            list_files_used=True,
+            table_query_used=False,
+        )
+        is False
+    )
+    assert (
+        should_inject_no_relevant_notice(
+            found_hits_count=1,
+            distinct_searches_count=3,
+            tool_calls_used=3,
+            list_files_used=False,
+            table_query_used=False,
+        )
+        is False
+    )
+    assert "В ваших файлах этого нет." in build_no_relevant_fragments_notice("ru")
+    assert "This is not in your files." in build_no_relevant_fragments_notice("en")
+
+
+def test_list_files_tool_formatting_and_status_event() -> None:
+    from datetime import UTC, datetime
+
+    from app.db.models.file import File
+    from app.repositories.files import RecentFileRow
+    from app.services.chat.tools import (
+        _format_list_files_result,
+        _tool_signature,
+        build_tool_status_event,
+    )
+
+    tc = LLMToolCall(call_id="c1", name="list_files", arguments={})
+    assert _tool_signature(tc) == ("list_files", "")
+    status_ru = build_tool_status_event(tc, lang="ru")
+    assert status_ru is not None
+    assert "список файлов" in status_ru["text"].lower()
+
+    assert "нет готовых файлов" in _format_list_files_result([], lang="ru")
+    assert "No ready files" in _format_list_files_result([], lang="en")
+
+    uid = uuid4()
+    col_id = uuid4()
+    f1 = File(
+        id=uuid4(),
+        user_id=uid,
+        collection_id=col_id,
+        title="Договор_2026.pdf",
+        format="pdf",
+        size_bytes=12000,
+        status="ready",
+        created_at=datetime(2026, 12, 10, 9, 30, tzinfo=UTC),
+    )
+    f2 = File(
+        id=uuid4(),
+        user_id=uid,
+        collection_id=col_id,
+        title="Студенты.xlsx",
+        format="xlsx",
+        size_bytes=45000,
+        status="ready",
+        created_at=datetime(2026, 12, 12, 14, 0, tzinfo=UTC),
+    )
+    rows = [
+        RecentFileRow(file=f1, collection_name="Договоры", collection_is_default=False),
+        RecentFileRow(file=f2, collection_name="Личное", collection_is_default=True),
+    ]
+
+    formatted_ru = _format_list_files_result(rows, lang="ru")
+    assert "Всего готовых файлов: 2." in formatted_ru
+    assert (
+        "1. Договор_2026.pdf | тип: PDF | загружен: 2026-12-10 | коллекция: Договоры"
+        in formatted_ru
+    )
+    assert "2. Студенты.xlsx | тип: XLSX | загружен: 2026-12-12 | коллекция: Личное" in formatted_ru
+
+    formatted_en = _format_list_files_result(rows, lang="en")
+    assert "Total ready files: 2." in formatted_en
+    assert "collection: Personal" in formatted_en

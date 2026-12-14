@@ -441,3 +441,131 @@ def test_multiple_table_rows_highlighted_and_over_64_spans_supported() -> None:
     assert 'data-hl-idx="69"' in many_rendered
     assert "<td>Студент 71</td>" in many_rendered
     assert not any(0xE000 <= ord(ch) <= 0xE1FF for ch in many_rendered)
+
+
+def test_single_marker_on_5_row_query_table_expands_all_5_rows_without_bridging_gaps() -> None:
+    from uuid import uuid4
+
+    from app.schemas.search import SearchHit, TableQueryResult, TableQueryRow
+    from app.services.chat.rendering import render_chat_answer_html, verify_and_clean_citations
+    from app.services.chat.tools import CitationKey, _format_table_query_result
+    from app.services.ingestion.tables import parse_markdown_tables
+    from app.services.viewer.service import (
+        _merge_resolved_spans,
+        _ResolvedSpanEntry,
+        resolve_highlight_span,
+    )
+
+    matched_rows_nums = {13, 14, 15, 16, 20}
+    header = "## Лист: Студенты\n\n| ФИО | Курс |\n| --- | --- |\n"
+    row_lines = []
+    for excel_row in range(2, 24):
+        name = "Бобоев Сомон" if excel_row == 13 else f"Студент {excel_row}"
+        course = 4 if excel_row in matched_rows_nums else 2
+        row_lines.append(f"| {name} | {course} |")
+    md = header + "\n".join(row_lines)
+
+    parsed_tbl = parse_markdown_tables(md)[0]
+    file_id = uuid4()
+    chunk_id = uuid4()
+    chunk_loc = {
+        "kind": "sheet",
+        "sheet": "Студенты",
+        "range": "A1:B23",
+        "row_from": 1,
+        "row_to": 22,
+        "char_start": 0,
+        "char_end": len(md),
+    }
+
+    query_rows: list[TableQueryRow] = []
+    for idx, (row_num, vals) in enumerate(parsed_tbl.rows):
+        if row_num in matched_rows_nums:
+            c_start, c_end = parsed_tbl.row_char_spans[idx]
+            query_rows.append(
+                TableQueryRow(
+                    row_num=row_num,
+                    sheet="Студенты",
+                    values={"ФИО": vals[0], "Курс": vals[1]},
+                    chunk_id=chunk_id,
+                    file_id=file_id,
+                    file_title="Студенты.xlsx",
+                    file_format="xlsx",
+                    locator=chunk_loc,
+                    label="Студенты.xlsx, лист Студенты, A1:B23",
+                    char_start=c_start,
+                    char_end=c_end,
+                )
+            )
+
+    assert len(query_rows) == 5
+    tbl_res = TableQueryResult(
+        file_id=file_id,
+        file_title="Студенты.xlsx",
+        sheet="Студенты",
+        columns=["ФИО", "Курс"],
+        total_rows_in_table=22,
+        total_matched=5,
+        shown=5,
+        rows=query_rows,
+        matched_filters=["Курс eq '4'"],
+    )
+
+    found_by_num: dict[int, SearchHit] = {}
+    chunk_to_num: CitationKey | dict[CitationKey, int] = {}
+    _format_table_query_result(tbl_res, found_by_num, chunk_to_num, lang="ru")
+    assert len(found_by_num) == 5
+
+    # Model cites ONLY [1] in its answer for all 5 matched students
+    clean_text, verified = verify_and_clean_citations(
+        "На 4 курсе учатся 5 студентов [1].",
+        found_by_num,
+    )
+    assert clean_text == "На 4 курсе учатся 5 студентов [1]."
+    assert len(verified) == 5
+    assert all(v.position == 1 for v in verified)
+
+    chat_html = render_chat_answer_html(clean_text, verified, lang="ru")
+    assert chat_html.count('data-citation-pos="1"') == 1
+
+    # Simulate ViewerService resolving all saved citations for ?msg={message_id}
+    entries: list[_ResolvedSpanEntry] = []
+    for cit in verified:
+        resolved = resolve_highlight_span(
+            0,
+            len(md),
+            markdown_len=len(md),
+            hl_start=cit.hl_start,
+            hl_end=cit.hl_end,
+        )
+        assert resolved is not None
+        entries.append(
+            _ResolvedSpanEntry(
+                char_start=resolved[0],
+                char_end=resolved[1],
+                chunk_id=str(cit.chunk_id),
+                page_from=None,
+                page_to=None,
+                sheet="Студенты",
+            )
+        )
+
+    merged = _merge_resolved_spans(entries)
+    assert len(merged) == 5
+    hl_spans = [
+        HighlightSpan(index=idx, char_start=e.char_start, char_end=e.char_end)
+        for idx, e in enumerate(merged)
+    ]
+    viewer_html = render_document_html(md, highlights=hl_spans, lang="ru")
+
+    # All 5 matched rows (13, 14, 15, 16, 20) are highlighted
+    assert '<mark class="hl" data-hl-idx="0" data-hl-indices="0">Бобоев Сомон</mark>' in viewer_html
+    for idx, r_num in enumerate((14, 15, 16, 20), start=1):
+        assert (
+            f'<mark class="hl" data-hl-idx="{idx}" data-hl-indices="{idx}">Студент {r_num}</mark>'
+            in viewer_html
+        )
+
+    # Intermediate rows 17, 18, 19 between 16 and 20 are NOT highlighted
+    for gap_row in (12, 17, 18, 19, 21):
+        assert f"<td>Студент {gap_row}</td>" in viewer_html

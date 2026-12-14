@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -6,13 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.i18n import resolve_lang, t
 from app.core.text_norm import normalize_identifier
+from app.db.session import set_rls_user
 from app.integrations.llm import LLMToolCall
+from app.repositories.files import FileRepository, RecentFileRow
 from app.schemas.search import (
     FileStructureResponse,
     SearchHit,
     SearchResult,
     TableFilter,
     TableFilterOp,
+    TableMatchedSpan,
     TableQueryResult,
 )
 from app.services.chat.types import (
@@ -24,12 +28,15 @@ from app.services.search import (
     DEFAULT_TABLE_QUERY_LIMIT,
     MAX_TABLE_QUERY_LIMIT,
     SearchService,
+    filter_relevant_hits,
     get_file_structure,
     query_table,
     search_chunks_detailed,
 )
+from app.services.viewer.types import MAX_HIGHLIGHT_FRAGMENTS
 
 CitationKey = tuple[UUID, int | None, int | None]
+_file_repo = FileRepository()
 
 
 def _register_citation_hit(
@@ -43,6 +50,8 @@ def _register_citation_hit(
         num = len(found_by_number) + 1
         found_by_number[num] = hit
         chunk_to_number[key] = num
+    elif hit.sibling_spans and not found_by_number[num].sibling_spans:
+        found_by_number[num] = hit
     return num
 
 
@@ -50,6 +59,36 @@ def _truncate_excerpt(content: str, max_chars: int = MAX_EXCERPT_CHARS_IN_TOOL) 
     if len(content) <= max_chars:
         return content
     return content[: max_chars - 1].rstrip() + "…"
+
+
+def _format_list_files_result(
+    rows: Sequence[RecentFileRow],
+    *,
+    lang: str,
+) -> str:
+    is_en = resolve_lang(lang) == "en"
+    if not rows:
+        return "No ready files uploaded." if is_en else "У пользователя пока нет готовых файлов."
+
+    default_col_name = t("collection.default", lang)
+    lines: list[str] = [
+        f"Total ready files: {len(rows)}." if is_en else f"Всего готовых файлов: {len(rows)}."
+    ]
+    for idx, row in enumerate(rows, start=1):
+        uploaded_date = row.file.created_at.strftime("%Y-%m-%d")
+        col_label = default_col_name if row.collection_is_default else row.collection_name
+        fmt_upper = row.file.format.upper()
+        if is_en:
+            lines.append(
+                f"{idx}. {row.file.title} | type: {fmt_upper} "
+                f"| uploaded: {uploaded_date} | collection: {col_label}"
+            )
+        else:
+            lines.append(
+                f"{idx}. {row.file.title} | тип: {fmt_upper} "
+                f"| загружен: {uploaded_date} | коллекция: {col_label}"
+            )
+    return "\n".join(lines)
 
 
 def _format_search_result(
@@ -60,17 +99,21 @@ def _format_search_result(
     lang: str,
 ) -> str:
     is_en = resolve_lang(lang) == "en"
-    if not result.hits:
+    relevant_hits = filter_relevant_hits(result.hits)
+    if not relevant_hits:
         if is_en:
             return (
-                "No matching excerpts found (found: 0, shown: 0). "
-                "Try synonyms, shorter keywords, translations (RU/TJ/EN), "
-                "get_file_structure, or query_table."
+                "[NO RELEVANT EXCERPTS FOUND] No relevant excerpts found in the user's files "
+                "(found: 0, shown: 0). Try synonyms, shorter keywords, translations (RU/TJ/EN), "
+                "get_file_structure, or query_table. If checks are exhausted, reply in one "
+                "sentence: 'This is not in your files.' Never answer from general knowledge."
             )
         return (
-            "Ничего не найдено (найдено: 0, показано: 0). "
-            "Попробуйте синонимы, короткие ключевые слова, переводы (RU/TJ/EN), "
-            "get_file_structure или query_table."
+            "[РЕЛЕВАНТНЫХ ФРАГМЕНТОВ НЕ НАЙДЕНО] По запросу релевантных фрагментов в файлах "
+            "пользователя не найдено (найдено: 0, показано: 0). Попробуйте синонимы, короткие "
+            "ключевые слова, переводы (RU/TJ/EN), get_file_structure или query_table. Если "
+            "проверки исчерпаны — ответьте одной фразой: «В ваших файлах этого нет.» "
+            "Запрещено отвечать из общих знаний."
         )
 
     mode_labels_ru = {
@@ -85,23 +128,25 @@ def _format_search_result(
         "relaxed_fuzzy": "fuzzy similarity search",
         "none": "search",
     }
+    shown_count = len(relevant_hits)
+    total_count = max(shown_count, result.total_found - (len(result.hits) - shown_count))
     if is_en:
         header = (
-            f"Found: {result.total_found}, shown: {result.shown} "
+            f"Found: {total_count}, shown: {shown_count} "
             f"({mode_labels_en.get(result.mode, 'search')})."
         )
-        if result.total_found > result.shown:
+        if total_count > shown_count:
             header += " Refine your query or use query_table for full tabular lists."
     else:
         header = (
-            f"Найдено: {result.total_found}, показано: {result.shown} "
+            f"Найдено: {total_count}, показано: {shown_count} "
             f"({mode_labels_ru.get(result.mode, 'поиск')})."
         )
-        if result.total_found > result.shown:
+        if total_count > shown_count:
             header += " Уточните запрос или используйте query_table для полного списка."
 
     blocks: list[str] = [header]
-    for hit in result.hits:
+    for hit in relevant_hits:
         num = _register_citation_hit(hit, found_by_number, chunk_to_number)
         blocks.append(f"[{num}] {hit.label}\n{_truncate_excerpt(hit.content)}")
     return "\n\n".join(blocks)
@@ -204,6 +249,23 @@ def _format_table_query_result(
         header_lines.extend(res.hints)
         return "\n".join(header_lines)
 
+    batch_spans: list[TableMatchedSpan] = list(res.all_matched_spans[:MAX_HIGHLIGHT_FRAGMENTS])
+    if not batch_spans:
+        for r_item in res.rows[:MAX_HIGHLIGHT_FRAGMENTS]:
+            if (
+                r_item.chunk_id is not None
+                and r_item.char_start is not None
+                and r_item.char_end is not None
+                and 0 <= r_item.char_start < r_item.char_end
+            ):
+                batch_spans.append(
+                    TableMatchedSpan(
+                        chunk_id=r_item.chunk_id,
+                        hl_start=r_item.char_start,
+                        hl_end=r_item.char_end,
+                    )
+                )
+
     row_lines: list[str] = []
     for row in res.rows:
         citation_prefix = ""
@@ -224,6 +286,7 @@ def _format_table_query_result(
                 label=row.label,
                 hl_start=row.char_start if has_valid_span else None,
                 hl_end=row.char_end if has_valid_span else None,
+                sibling_spans=batch_spans if len(batch_spans) > 1 else [],
             )
             num = _register_citation_hit(hit, found_by_number, chunk_to_number)
             citation_prefix = f"[{num}] "
@@ -299,6 +362,8 @@ def _parse_table_filters(raw_filters: Any) -> list[TableFilter]:
 
 def _tool_signature(tc: LLMToolCall) -> tuple[str, str]:
     name = tc.name
+    if name == "list_files":
+        return (name, "")
     if name == "search_documents":
         q = normalize_identifier(_extract_str_arg(tc, "query"))
         f = normalize_identifier(_extract_str_arg(tc, "file"))
@@ -315,6 +380,13 @@ def _tool_signature(tc: LLMToolCall) -> tuple[str, str]:
 
 def build_tool_status_event(tc: LLMToolCall, *, lang: str) -> dict[str, Any] | None:
     """Return SSE 'status' payload to emit before running a tool call, or None."""
+    if tc.name == "list_files":
+        return {
+            "status": "searching",
+            "query": "files",
+            "text": t("chat.status.listing_files", lang),
+        }
+
     if tc.name == "search_documents":
         query = _extract_search_query(tc)
         if not query:
@@ -360,6 +432,12 @@ async def execute_tool_call(
     chunk_to_number: dict[CitationKey, int],
 ) -> str:
     """Execute one LLM tool call and format its result for the conversation."""
+    if tc.name == "list_files":
+        async with session_factory() as files_session:
+            await set_rls_user(files_session, user_id)
+            file_rows = await _file_repo.list_ready_with_collections(files_session, user_id)
+        return _format_list_files_result(file_rows, lang=lang)
+
     if tc.name == "search_documents":
         query = _extract_search_query(tc)
         file_filter = _extract_str_arg(tc, "file")
@@ -455,4 +533,4 @@ async def execute_tool_call(
             lang=lang,
         )
 
-    return "Unsupported tool. Use search_documents, get_file_structure, or query_table."
+    return "Unsupported tool. Use list_files, search_documents, get_file_structure, or query_table."

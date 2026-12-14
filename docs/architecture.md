@@ -17,12 +17,15 @@
 Внешние сервисы только через `integrations/auth` и `integrations/llm`.
 
 ## Таблицы (схема `app`)
-- `profiles`: id из Supabase Auth, имя, фамилия, профессия, email, язык, тема
+- `profiles`: id из Supabase Auth, имя, фамилия, профессия, email, язык, тема, is_guest, last_seen_at
 - `collections`: user_id, name, is_default
 - `files`: user_id, collection_id, title, format, size_bytes, status, error_message, last_opened_at
 - `file_contents`: file_id, markdown, outline, structure (jsonb: листы, столбцы, число строк, примеры и частые значения, оглавление)
 - `chunks`: user_id, file_id, content, normalized_content (generated + GIN pg_trgm), locator (jsonb), tsv (generated + GIN)
 - `chats`, `messages`, `message_citations` (chunk_id обнуляется при удалении файла)
+- `guest_signups`: ip_hash (хэш IP с солью `GUEST_IP_HASH_SALT`), created_at — для лимита создания гостей по IP.
+  Без `user_id` и без RLS: строка пишется до появления пользователя, данных пользователя в ней нет.
+  Роли `paperless_app` выданы только SELECT, INSERT, DELETE.
 
 Лимиты 100 файлов и 14 чатов дублируются триггерами в базе.
 

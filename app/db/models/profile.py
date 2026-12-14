@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, Text, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,6 +13,11 @@ class Profile(Base):
     __table_args__ = (
         CheckConstraint("language IN ('ru', 'en')", name="ck_profiles_language"),
         CheckConstraint("theme IN ('light', 'dark', 'system')", name="ck_profiles_theme"),
+        Index(
+            "ix_profiles_guest_last_seen",
+            "last_seen_at",
+            postgresql_where=text("is_guest"),
+        ),
         {"schema": APP_SCHEMA},
     )
 
@@ -37,6 +42,16 @@ class Profile(Base):
         nullable=False,
         default="system",
         server_default=text("'system'"),
+    )
+    is_guest: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

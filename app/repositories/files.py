@@ -51,6 +51,36 @@ class FileRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_ready_with_collections(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+    ) -> list[RecentFileRow]:
+        stmt = (
+            select(File, Collection.name, Collection.is_default)
+            .join(
+                Collection,
+                and_(
+                    Collection.id == File.collection_id,
+                    Collection.user_id == File.user_id,
+                ),
+            )
+            .where(
+                File.user_id == user_id,
+                File.status == "ready",
+            )
+            .order_by(File.created_at.desc(), File.id.desc())
+        )
+        result = await session.execute(stmt)
+        return [
+            RecentFileRow(
+                file=row[0],
+                collection_name=str(row[1]),
+                collection_is_default=bool(row[2]),
+            )
+            for row in result.all()
+        ]
+
     async def list_recent(
         self,
         session: AsyncSession,

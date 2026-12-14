@@ -15,7 +15,7 @@ from app.services.chat.types import (
     MAX_CHAT_TITLE_LENGTH,
     VerifiedCitation,
 )
-from app.services.viewer import sanitize_html
+from app.services.viewer import MAX_HIGHLIGHT_FRAGMENTS, sanitize_html
 
 _MULTI_CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)+)\]")
 _SINGLE_CITATION_RE = re.compile(r"\[(\d+)\]")
@@ -108,9 +108,13 @@ def verify_and_clean_citations(
     )
 
     assigned_position_by_key: dict[tuple[UUID, int | None, int | None], int] = {}
+    seen_keys: set[tuple[UUID, int | None, int | None]] = set()
+    batch_expansions: list[tuple[int, SearchHit]] = []
     verified: list[VerifiedCitation] = []
+    next_position = 1
 
     def _replace(match: re.Match[str]) -> str:
+        nonlocal next_position
         num = int(match.group(1))
         hit = found_by_number.get(num)
         if hit is None:
@@ -136,8 +140,10 @@ def verify_and_clean_citations(
         key = (hit.chunk_id, hl_start, hl_end)
         pos = assigned_position_by_key.get(key)
         if pos is None:
-            pos = len(verified) + 1
+            pos = next_position
+            next_position += 1
             assigned_position_by_key[key] = pos
+            seen_keys.add(key)
             verified.append(
                 VerifiedCitation(
                     position=pos,
@@ -148,9 +154,29 @@ def verify_and_clean_citations(
                     hl_end=hl_end,
                 )
             )
+            if hit.sibling_spans:
+                batch_expansions.append((pos, hit))
         return f"[{pos}]"
 
     replaced = _SINGLE_CITATION_RE.sub(_replace, expanded)
+
+    # Expand multi-row query_table batches so a single [n] marker highlights all matched rows.
+    for batch_pos, batch_hit in batch_expansions:
+        for sp in batch_hit.sibling_spans[:MAX_HIGHLIGHT_FRAGMENTS]:
+            sp_key: tuple[UUID, int | None, int | None] = (sp.chunk_id, sp.hl_start, sp.hl_end)
+            if sp_key in seen_keys:
+                continue
+            seen_keys.add(sp_key)
+            verified.append(
+                VerifiedCitation(
+                    position=batch_pos,
+                    chunk_id=sp.chunk_id,
+                    file_id=batch_hit.file_id,
+                    label=batch_hit.label,
+                    hl_start=sp.hl_start,
+                    hl_end=sp.hl_end,
+                )
+            )
 
     # Clean stray horizontal spacing created by removed citations while preserving line breaks.
     cleaned_lines: list[str] = []
@@ -270,7 +296,8 @@ def render_chat_answer_html(
     citations_by_pos: dict[int, bool] = {}
     for cit in citations:
         unavailable = isinstance(cit, CitationWithFile) and cit.unavailable
-        citations_by_pos[cit.position] = unavailable
+        prev_unavail = citations_by_pos.get(cit.position, True)
+        citations_by_pos[cit.position] = prev_unavail and unavailable
 
     parser = _ChatAnswerHTMLParser(citations_by_pos, lang=lang)
     parser.feed(cleaned)

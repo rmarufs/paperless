@@ -167,3 +167,114 @@ def test_production_forbids_secret_key_from_env_example(
             OPENROUTER_API_KEY="sk-or-test-key",
             SECRET_KEY=example_secret,
         )
+
+
+def _production_kwargs(**overrides: object) -> dict[str, object]:
+    kwargs: dict[str, object] = {
+        "_env_file": None,
+        "ENV": "production",
+        "AUTH_PROVIDER": "supabase",
+        "LLM_PROVIDER": "openrouter",
+        "OPENROUTER_API_KEY": "sk-or-test-key",
+        "SECRET_KEY": "x" * 32,
+    }
+    kwargs.update(overrides)
+    return kwargs
+
+
+def test_guest_settings_defaults_keep_guest_mode_disabled() -> None:
+    cfg = Settings(_env_file=None, ENV="development")
+    assert cfg.GUEST_MODE_ENABLED is False
+    assert cfg.GUEST_MAX_FILES == 5
+    assert cfg.GUEST_MAX_FILE_SIZE_BYTES == 3 * 1024 * 1024
+    assert cfg.GUEST_CHAT_QUESTIONS_PER_SESSION == 10
+    assert cfg.GUEST_MAX_CHATS == 3
+    assert cfg.GUEST_TTL_DAYS == 7
+    assert cfg.GUEST_DAILY_QUESTIONS_LIMIT == 200
+    assert cfg.GUEST_SIGNUPS_PER_IP_PER_HOUR == 3
+    assert cfg.GUEST_SIGNUPS_PER_IP_PER_DAY == 10
+    assert cfg.GUEST_IP_HASH_SALT == ""
+
+
+def test_production_with_guest_mode_disabled_needs_no_salt() -> None:
+    cfg = Settings(**_production_kwargs())  # type: ignore[arg-type]
+    assert cfg.GUEST_MODE_ENABLED is False
+    assert cfg.GUEST_IP_HASH_SALT == ""
+
+
+def test_disabled_guest_mode_ignores_guest_limits() -> None:
+    cfg = Settings(_env_file=None, ENV="development", GUEST_MAX_FILES=0)
+    assert cfg.GUEST_MAX_FILES == 0
+
+
+def test_production_guest_mode_requires_salt() -> None:
+    with pytest.raises(ValidationError, match="GUEST_IP_HASH_SALT is required"):
+        Settings(**_production_kwargs(GUEST_MODE_ENABLED=True))  # type: ignore[arg-type]
+
+    with pytest.raises(ValidationError, match="GUEST_IP_HASH_SALT is required"):
+        Settings(
+            **_production_kwargs(  # type: ignore[arg-type]
+                GUEST_MODE_ENABLED=True,
+                GUEST_IP_HASH_SALT="short-salt",
+            )
+        )
+
+
+def test_production_guest_mode_salt_must_differ_from_secret_key() -> None:
+    with pytest.raises(ValidationError, match="GUEST_IP_HASH_SALT is required"):
+        Settings(
+            **_production_kwargs(  # type: ignore[arg-type]
+                GUEST_MODE_ENABLED=True,
+                GUEST_IP_HASH_SALT="x" * 32,
+            )
+        )
+
+
+def test_production_guest_mode_with_salt_is_allowed() -> None:
+    cfg = Settings(
+        **_production_kwargs(  # type: ignore[arg-type]
+            GUEST_MODE_ENABLED=True,
+            GUEST_IP_HASH_SALT="s" * 32,
+        )
+    )
+    assert cfg.GUEST_MODE_ENABLED is True
+
+
+def test_development_guest_mode_does_not_require_salt() -> None:
+    cfg = Settings(_env_file=None, ENV="development", GUEST_MODE_ENABLED=True)
+    assert cfg.GUEST_MODE_ENABLED is True
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "GUEST_MAX_FILES",
+        "GUEST_MAX_FILE_SIZE_BYTES",
+        "GUEST_CHAT_QUESTIONS_PER_SESSION",
+        "GUEST_MAX_CHATS",
+        "GUEST_TTL_DAYS",
+        "GUEST_DAILY_QUESTIONS_LIMIT",
+        "GUEST_SIGNUPS_PER_IP_PER_HOUR",
+        "GUEST_SIGNUPS_PER_IP_PER_DAY",
+    ],
+)
+@pytest.mark.parametrize("value", [0, -1])
+def test_enabled_guest_mode_rejects_non_positive_limits(field: str, value: int) -> None:
+    with pytest.raises(ValidationError, match=f"{field} must be a positive integer"):
+        Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            ENV="development",
+            GUEST_MODE_ENABLED=True,
+            **{field: value},
+        )
+
+
+def test_enabled_guest_mode_file_size_must_not_exceed_global_limit() -> None:
+    with pytest.raises(ValidationError, match="GUEST_MAX_FILE_SIZE_BYTES must not exceed"):
+        Settings(
+            _env_file=None,
+            ENV="development",
+            GUEST_MODE_ENABLED=True,
+            MAX_FILE_SIZE_BYTES=1024 * 1024,
+            GUEST_MAX_FILE_SIZE_BYTES=2 * 1024 * 1024,
+        )

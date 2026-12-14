@@ -66,6 +66,17 @@ class Settings(BaseSettings):
     APP_BASE_URL: str = "http://localhost:8000"
     SECRET_KEY: str = _DEFAULT_DEV_SECRET_KEY
 
+    GUEST_MODE_ENABLED: bool = False
+    GUEST_MAX_FILES: int = 5
+    GUEST_MAX_FILE_SIZE_BYTES: int = 3 * 1024 * 1024
+    GUEST_CHAT_QUESTIONS_PER_SESSION: int = 10
+    GUEST_MAX_CHATS: int = 3
+    GUEST_TTL_DAYS: int = 7
+    GUEST_DAILY_QUESTIONS_LIMIT: int = 200
+    GUEST_SIGNUPS_PER_IP_PER_HOUR: int = 3
+    GUEST_SIGNUPS_PER_IP_PER_DAY: int = 10
+    GUEST_IP_HASH_SALT: str = ""
+
     @property
     def llm_model_list(self) -> list[str]:
         return [item.strip() for item in self.LLM_MODELS.split(",") if item.strip()]
@@ -103,9 +114,43 @@ class Settings(BaseSettings):
             msg = "OPENROUTER_API_KEY is required when ENV is 'production'."
             raise ValueError(msg)
 
+    def check_guest_settings(self) -> None:
+        # Guest settings are validated only when guest mode is on, so a disabled
+        # guest mode never affects startup of the existing application.
+        if not self.GUEST_MODE_ENABLED:
+            return
+        limits = {
+            "GUEST_MAX_FILES": self.GUEST_MAX_FILES,
+            "GUEST_MAX_FILE_SIZE_BYTES": self.GUEST_MAX_FILE_SIZE_BYTES,
+            "GUEST_CHAT_QUESTIONS_PER_SESSION": self.GUEST_CHAT_QUESTIONS_PER_SESSION,
+            "GUEST_MAX_CHATS": self.GUEST_MAX_CHATS,
+            "GUEST_TTL_DAYS": self.GUEST_TTL_DAYS,
+            "GUEST_DAILY_QUESTIONS_LIMIT": self.GUEST_DAILY_QUESTIONS_LIMIT,
+            "GUEST_SIGNUPS_PER_IP_PER_HOUR": self.GUEST_SIGNUPS_PER_IP_PER_HOUR,
+            "GUEST_SIGNUPS_PER_IP_PER_DAY": self.GUEST_SIGNUPS_PER_IP_PER_DAY,
+        }
+        for name, value in limits.items():
+            if value < 1:
+                msg = f"{name} must be a positive integer."
+                raise ValueError(msg)
+        if self.GUEST_MAX_FILE_SIZE_BYTES > self.MAX_FILE_SIZE_BYTES:
+            msg = "GUEST_MAX_FILE_SIZE_BYTES must not exceed MAX_FILE_SIZE_BYTES."
+            raise ValueError(msg)
+
+        if self.ENV == "production":
+            salt = self.GUEST_IP_HASH_SALT.strip()
+            if len(salt) < 32 or salt == self.SECRET_KEY.strip():
+                msg = (
+                    "GUEST_IP_HASH_SALT is required, must differ from SECRET_KEY, "
+                    "and must be at least 32 characters long when GUEST_MODE_ENABLED "
+                    "is true and ENV is 'production'."
+                )
+                raise ValueError(msg)
+
     @model_validator(mode="after")
     def validate_production_settings(self) -> Settings:
         self.check_production_settings()
+        self.check_guest_settings()
         return self
 
     @property

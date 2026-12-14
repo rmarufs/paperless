@@ -202,6 +202,7 @@
   "chat.free_tier_note": "Free tier: answers are powered by free models, delays are possible",
   "chat.not_in_files": "This is not in your files.",
   "chat.status.thinking": "Thinking…",
+  "chat.status.listing_files": "Checking file list…",
   "chat.status.searching": "Searching: {query}…",
   "chat.status.inspecting_structure": "Inspecting file structure…",
   "chat.status.inspecting_file": "Inspecting structure: {file}…",

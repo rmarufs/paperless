@@ -27,6 +27,7 @@ class ProfileRepository:
         email: str,
         language: str = "ru",
         theme: str = "system",
+        is_guest: bool = False,
     ) -> Profile:
         profile = Profile(
             id=user_id,
@@ -36,6 +37,7 @@ class ProfileRepository:
             email=email,
             language=language,
             theme=theme,
+            is_guest=is_guest,
         )
         session.add(profile)
         await session.flush()

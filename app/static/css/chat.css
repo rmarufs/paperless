@@ -406,11 +406,12 @@ body.chat-page nav.nav {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .a-content.is-streaming {
-  display: block;
-  white-space: pre-wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .stream-cursor {
@@ -434,6 +435,36 @@ body.chat-page nav.nav {
   }
 }
 
+.a h1,
+.a h2,
+.a h3,
+.a h4,
+.a h5,
+.a h6 {
+  margin: 4px 0 0;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.a h1 {
+  font-size: 1.18em;
+}
+
+.a h2 {
+  font-size: 1.1em;
+}
+
+.a h3 {
+  font-size: 1.04em;
+}
+
+.a h4,
+.a h5,
+.a h6 {
+  font-size: 1em;
+}
+
 .a p {
   margin: 0;
 }
@@ -452,6 +483,12 @@ body.chat-page nav.nav {
   padding: 4px 0 4px 12px;
   border-left: 3px solid var(--line);
   color: var(--muted);
+}
+
+.a hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
 }
 
 .a code {
@@ -487,8 +524,12 @@ body.chat-page nav.nav {
 
 .a .doc-table-wrap {
   width: 100%;
+  max-width: 100%;
   max-inline-size: 100%;
+  min-width: 0;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--surface);
@@ -498,16 +539,62 @@ body.chat-page nav.nav {
   border-collapse: collapse;
   width: max-content;
   min-width: 100%;
+  font-family: var(--f-ui);
   font-size: var(--text-sm);
-  line-height: 1.4;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 .a .doc-table-wrap th,
 .a .doc-table-wrap td {
-  padding: 6px 10px;
+  padding: 7px 11px;
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
   text-align: left;
+  vertical-align: middle;
+  font-family: var(--f-ui);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.a .doc-table-wrap thead th {
+  background: var(--bg);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.a .doc-table-wrap tbody td {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.a .doc-table-wrap th :not(.ref),
+.a .doc-table-wrap td :not(.ref) {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.a .doc-table-wrap th code,
+.a .doc-table-wrap td code {
+  font-family: var(--f-ui);
+  font-size: inherit;
+  line-height: inherit;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.a .doc-table-wrap .ref {
+  --chat-ref-size: 18px;
+  --chat-ref-font: 11px;
+  min-width: 18px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 1;
+  vertical-align: middle;
+  margin-top: -2px;
+  margin-bottom: -2px;
 }
 
 .a .doc-table-wrap th:last-child,

@@ -11,6 +11,9 @@ MIN_STRICT_HITS_BEFORE_OR = 3
 RRF_K = 60.0
 PRIMARY_TRIGRAM_THRESHOLD = 0.55
 RELAXED_TRIGRAM_THRESHOLD = 0.42
+# Minimum RRF score (~0.00623): accepts strict FTS, exact codes, primary trigram,
+# relaxed OR, and top relaxed-trigram hits while rejecting lone weak prefix/tail noise.
+MIN_RELEVANT_HIT_SCORE = 0.38 / (RRF_K + 1.0)
 
 
 def _normalize_query(query: str) -> str:
@@ -124,3 +127,12 @@ def _fuse_rrf(
         key=lambda cid: (-scores[cid], first_seen_order[cid]),
     )
     return [(rows_by_id[cid], scores[cid]) for cid in ordered_ids]
+
+
+def filter_relevant_hits(
+    hits: Sequence[SearchHit],
+    *,
+    min_score: float = MIN_RELEVANT_HIT_SCORE,
+) -> list[SearchHit]:
+    """Keep only search hits whose ranking score clears the relevance threshold."""
+    return [hit for hit in hits if hit.rank >= min_score]
