@@ -16,6 +16,6 @@ class HomeService:
     ) -> str:
         await set_rls_user(session, user_id)
         profile = await _profile_repo.get_by_user_id(session, user_id)
-        if profile is None:
+        if profile is None or profile.is_guest:
             return ""
         return profile.first_name.strip()

@@ -17,7 +17,7 @@
   {% endif %}
   {% block head %}{% endblock %}
 </head>
-<body data-authenticated="{{ 'true' if is_authenticated else 'false' }}"{% if body_class %} class="{{ body_class }}"{% endif %}>
+<body data-authenticated="{{ 'true' if is_authenticated else 'false' }}" data-guest="{{ 'true' if is_guest else 'false' }}"{% if body_class %} class="{{ body_class }}"{% endif %}>
   <header class="site-header">
     <a href="/" class="word">Paper<span>less</span></a>
 
@@ -76,13 +76,14 @@
         </span>
       </button>
       {% if is_authenticated %}
+      {% set logout_label = t('auth.guest_logout') if is_guest else t('auth.logout') %}
       <button
         type="button"
         class="rb"
         id="logout-btn"
         data-action="logout"
-        aria-label="{{ t('auth.logout') }}"
-        title="{{ t('auth.logout') }}"
+        aria-label="{{ logout_label }}"
+        title="{{ logout_label }}"
       >
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6"/>
@@ -205,7 +206,7 @@
     closedby="any"
     aria-labelledby="logout-dialog-title"
   >
-    <h2 id="logout-dialog-title" class="dialog-title">{{ t("auth.logout_dialog.title") }}</h2>
+    <h2 id="logout-dialog-title" class="dialog-title">{{ t("auth.guest_logout_dialog.title") if is_guest else t("auth.logout_dialog.title") }}</h2>
     <form method="dialog" class="dialog-actions">
       <button
         type="submit"

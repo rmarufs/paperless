@@ -1,28 +1,24 @@
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 import jwt
 from jwt import PyJWK, PyJWKSet
 
-from app.integrations.auth.types import AuthError, AuthErrorCode
+from app.integrations.auth.types import (
+    AuthError,
+    AuthErrorCode,
+)
+from app.integrations.auth.types import (
+    DecodedAccessToken as DecodedAccessToken,
+)
 
 logger = logging.getLogger(__name__)
 
 JwksLoader = Callable[[], Awaitable[dict[str, Any]]]
 ALLOWED_ASYMMETRIC_ALGORITHMS: frozenset[str] = frozenset({"ES256", "RS256"})
-
-
-@dataclass(frozen=True, slots=True)
-class DecodedAccessToken:
-    user_id: UUID
-    email: str
-    first_name: str
-    last_name: str
-    profession: str
 
 
 class JwksVerifier:
@@ -113,6 +109,7 @@ class JwksVerifier:
             first_name=str(meta.get("first_name") or ""),
             last_name=str(meta.get("last_name") or ""),
             profession=str(meta.get("profession") or ""),
+            is_anonymous=payload.get("is_anonymous") is True,
         )
 
     async def verify_access_token(self, access_token: str) -> UUID:

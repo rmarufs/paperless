@@ -1,14 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import (
     AuthenticatedUser,
+    current_registered_user,
     current_user,
     get_active_settings,
     get_auth_provider,
+    optional_current_user,
 )
 from app.core.cookies import (
     clear_auth_cookies,
@@ -30,6 +32,7 @@ from app.db.session import get_db_session
 from app.integrations.auth.types import AuthError, AuthProvider, VerifyLinkType
 from app.schemas.auth import (
     ForgotPasswordRequest,
+    GuestSessionResponse,
     LoginRequest,
     MessageResponse,
     RegisterRequest,
@@ -101,6 +104,48 @@ async def login(
     return UserProfileResponse.model_validate(profile)
 
 
+@router.post("/guest", response_model=GuestSessionResponse)
+async def start_guest_session(
+    request: Request,
+    response: Response,
+    existing_user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> GuestSessionResponse:
+    app_settings = get_active_settings(request)
+    if not app_settings.GUEST_MODE_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+    if existing_user is not None:
+        return GuestSessionResponse(
+            user_id=existing_user.user_id,
+            is_guest=existing_user.is_guest,
+            created=False,
+            redirect_url="/",
+        )
+
+    lang = resolve_lang(request.cookies.get("lang"))
+    theme = resolve_theme(request.cookies.get("theme"))
+    auth_session, profile = await auth_service.login_as_guest(
+        db_session,
+        language=lang,
+        theme=theme,
+    )
+    set_auth_cookies(response, auth_session, app_settings)
+    set_preference_cookies(
+        response,
+        lang=profile.language,
+        theme=profile.theme,
+        app_settings=app_settings,
+    )
+    return GuestSessionResponse(
+        user_id=profile.id,
+        is_guest=True,
+        created=True,
+        redirect_url="/",
+    )
+
+
 @router.post("/logout", response_model=MessageResponse)
 async def logout(
     request: Request,
@@ -133,6 +178,7 @@ async def refresh_session(
         refresh_token,
         language=lang,
         theme=theme,
+        guest_mode_enabled=app_settings.GUEST_MODE_ENABLED,
     )
     set_auth_cookies(response, new_session, app_settings)
     return MessageResponse(message=t("auth.message.refreshed", lang))
@@ -181,11 +227,17 @@ async def confirm_email_link(
 async def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
+    user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
     rate_limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
 ) -> MessageResponse:
-    rate_limiter.enforce(forgot_password_rate_limit_rules(payload.email))
     lang = resolve_lang(request.cookies.get("lang"))
+    if user is not None and user.is_guest:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=t("auth.error.guest_forbidden", lang),
+        )
+    rate_limiter.enforce(forgot_password_rate_limit_rules(payload.email))
     await auth_service.forgot_password(payload)
     return MessageResponse(message=t("auth.message.password_reset_sent", lang))
 
@@ -194,7 +246,7 @@ async def forgot_password(
 async def reset_password(
     payload: ResetPasswordRequest,
     request: Request,
-    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    user: Annotated[AuthenticatedUser, Depends(current_registered_user)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> MessageResponse:
     lang = resolve_lang(request.cookies.get("lang"))
@@ -217,7 +269,7 @@ async def update_my_settings(
     payload: UpdateSettingsRequest,
     request: Request,
     response: Response,
-    user: Annotated[AuthenticatedUser, Depends(current_user)],
+    user: Annotated[AuthenticatedUser, Depends(current_registered_user)],
     db_session: Annotated[AsyncSession, Depends(get_db_session)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> UserProfileResponse:

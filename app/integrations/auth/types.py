@@ -24,6 +24,16 @@ class AuthError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class DecodedAccessToken:
+    user_id: UUID
+    email: str
+    first_name: str
+    last_name: str
+    profession: str
+    is_anonymous: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class AuthUser:
     user_id: UUID
     email: str
@@ -31,6 +41,7 @@ class AuthUser:
     last_name: str
     profession: str
     email_confirmed: bool = True
+    is_anonymous: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +70,8 @@ class AuthProvider(Protocol):
 
     async def sign_in(self, email: str, password: str) -> AuthSession: ...
 
+    async def sign_in_anonymous(self) -> AuthSession: ...
+
     async def refresh(self, refresh_token: str) -> AuthSession: ...
 
     async def sign_out(self, access_token: str) -> None: ...
@@ -74,3 +87,5 @@ class AuthProvider(Protocol):
     async def update_password(self, access_token: str, new_password: str) -> None: ...
 
     async def get_user_id(self, access_token: str) -> UUID: ...
+
+    async def decode_access_token(self, access_token: str) -> DecodedAccessToken: ...

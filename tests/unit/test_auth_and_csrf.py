@@ -358,3 +358,145 @@ async def test_supabase_refresh_token_already_used_maps_to_invalid_token() -> No
     with pytest.raises(AuthError) as exc_info:
         await provider.refresh("used-refresh-token")
     assert exc_info.value.code == AuthErrorCode.INVALID_TOKEN
+
+
+async def test_fake_auth_sign_in_anonymous_jwt_refresh_and_disk_persistence(
+    tmp_path: Path,
+) -> None:
+    store_file = tmp_path / "fake_auth.json"
+    provider = FakeAuthProvider(store_path=store_file, app_base_url="http://localhost:8000")
+
+    guest1 = await provider.sign_in_anonymous()
+    guest2 = await provider.sign_in_anonymous()
+
+    assert guest1.user.is_anonymous is True
+    assert guest1.user.email == ""
+    assert guest1.user.first_name == ""
+    assert guest1.user.user_id != guest2.user.user_id
+
+    decoded1 = await provider.decode_access_token(guest1.access_token)
+    assert decoded1.user_id == guest1.user.user_id
+    assert decoded1.is_anonymous is True
+
+    # Regular user token decodes with is_anonymous=False
+    regular_user = provider.seed_confirmed_user(
+        email="regular@example.com",
+        password="password123",
+    )
+    regular_session = await provider.sign_in("regular@example.com", "password123")
+    decoded_regular = await provider.decode_access_token(regular_session.access_token)
+    assert decoded_regular.user_id == regular_user.user_id
+    assert decoded_regular.is_anonymous is False
+
+    # Anonymous user cannot sign in with empty email/password
+    with pytest.raises(AuthError) as exc_empty:
+        await provider.sign_in("", "")
+    assert exc_empty.value.code == AuthErrorCode.INVALID_CREDENTIALS
+
+    # Second provider loading from disk preserves anonymous flag and refreshes properly
+    provider2 = FakeAuthProvider(store_path=store_file, app_base_url="http://localhost:8000")
+    refreshed = await provider2.refresh(guest1.refresh_token)
+    assert refreshed.user.user_id == guest1.user.user_id
+    assert refreshed.user.is_anonymous is True
+    decoded_refreshed = await provider2.decode_access_token(refreshed.access_token)
+    assert decoded_refreshed.user_id == guest1.user.user_id
+    assert decoded_refreshed.is_anonymous is True
+
+
+@pytest.mark.parametrize(
+    ("claim_value", "expected"),
+    [
+        (True, True),
+        (False, False),
+        ("true", False),
+        (1, False),
+        (None, False),
+    ],
+)
+async def test_supabase_jwt_verifier_parses_is_anonymous_claim_strictly(
+    claim_value: Any,
+    expected: bool,
+) -> None:
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    kid = "anon-rsa-key-1"
+    jwk_entry = jwk_dict_from_public_key(private_key.public_key(), kid=kid, algorithm="RS256")
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code=200, json={"keys": [jwk_entry]})
+
+    provider = SupabaseAuthProvider(
+        supabase_url="https://paperless-dev.supabase.co",
+        supabase_anon_key="test-anon-key",
+        app_base_url="http://localhost:8000",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    user_id = uuid4()
+    claims = _make_jwt_claims(str(user_id))
+    if claim_value is not None:
+        claims["is_anonymous"] = claim_value
+    token = jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": kid})
+
+    decoded = await provider.decode_access_token(token)
+    assert decoded.user_id == user_id
+    assert decoded.is_anonymous is expected
+
+
+async def test_supabase_sign_in_anonymous_calls_signup_with_empty_body() -> None:
+    guest_id = uuid4()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/auth/v1/signup"
+        assert request.headers.get("apikey") == "test-anon-key"
+        assert request.content == b"{}"
+        return httpx.Response(
+            status_code=200,
+            json={
+                "access_token": "anon-access-token",
+                "refresh_token": "anon-refresh-token",
+                "expires_in": 3600,
+                "user": {
+                    "id": str(guest_id),
+                    "email": "",
+                    "is_anonymous": True,
+                    "user_metadata": {},
+                },
+            },
+        )
+
+    provider = SupabaseAuthProvider(
+        supabase_url="https://paperless-dev.supabase.co",
+        supabase_anon_key="test-anon-key",
+        app_base_url="http://localhost:8000",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    session = await provider.sign_in_anonymous()
+    assert session.access_token == "anon-access-token"
+    assert session.refresh_token == "anon-refresh-token"
+    assert session.user.user_id == guest_id
+    assert session.user.is_anonymous is True
+    assert session.user.email == ""
+
+
+async def test_supabase_sign_in_anonymous_disabled_maps_to_service_unavailable() -> None:
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code=422,
+            json={
+                "error_code": "anonymous_provider_disabled",
+                "msg": "Anonymous sign-ins are disabled",
+            },
+        )
+
+    provider = SupabaseAuthProvider(
+        supabase_url="https://paperless-dev.supabase.co",
+        supabase_anon_key="test-anon-key",
+        app_base_url="http://localhost:8000",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    with pytest.raises(AuthError) as exc_info:
+        await provider.sign_in_anonymous()
+    assert exc_info.value.code == AuthErrorCode.SERVICE_UNAVAILABLE

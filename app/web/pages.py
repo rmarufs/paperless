@@ -46,6 +46,7 @@ def _build_page_context(
     active_section: SectionType,
     *,
     is_authenticated: bool = False,
+    is_guest: bool = False,
     hide_nav: bool = False,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -57,6 +58,7 @@ def _build_page_context(
         "theme": theme,
         "active_section": active_section,
         "is_authenticated": is_authenticated,
+        "is_guest": is_guest,
         "hide_nav": hide_nav,
         "show_chat_panel": show_chat_panel,
         "t": make_translator(lang),
@@ -106,12 +108,26 @@ async def home_page(
     home_service: Annotated[HomeService, Depends(get_home_service)],
     collection_id: Annotated[str | None, Query(alias="c")] = None,
 ) -> Response:
+    active_settings = get_active_settings(request)
     if user is None:
+        if active_settings.GUEST_MODE_ENABLED:
+            welcome_ctx = _build_page_context(
+                request,
+                active_section="auth",
+                is_authenticated=False,
+                hide_nav=True,
+            )
+            return templates.TemplateResponse(
+                request=request,
+                name="welcome.html",
+                context=welcome_ctx,
+            )
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
 
     lang = resolve_lang(request.cookies.get("lang"))
-    active_settings = get_active_settings(request)
-    first_name = await home_service.get_user_first_name(db_session, user.user_id)
+    first_name = (
+        "" if user.is_guest else await home_service.get_user_first_name(db_session, user.user_id)
+    )
     max_file_size_bytes = active_settings.MAX_FILE_SIZE_BYTES
     max_file_size_mb = max(1, round(max_file_size_bytes / (1024 * 1024)))
     valid_collection_id = ""
@@ -133,6 +149,7 @@ async def home_page(
         request,
         active_section="home",
         is_authenticated=True,
+        is_guest=user.is_guest,
         extra={
             "first_name": first_name,
             "max_file_size_mb": max_file_size_mb,
@@ -234,6 +251,7 @@ async def files_page(
         request,
         active_section="files",
         is_authenticated=True,
+        is_guest=user.is_guest,
         extra={
             "files_i18n": _files_page_translations(lang),
             "max_file_size_bytes": active_settings.MAX_FILE_SIZE_BYTES,
@@ -269,6 +287,7 @@ async def file_viewer_page(
             request,
             active_section="files",
             is_authenticated=True,
+            is_guest=user.is_guest,
         )
         return templates.TemplateResponse(
             request=request,
@@ -304,6 +323,7 @@ async def file_viewer_page(
             request,
             active_section="files",
             is_authenticated=True,
+            is_guest=user.is_guest,
         )
         return templates.TemplateResponse(
             request=request,
@@ -354,6 +374,7 @@ async def file_viewer_page(
         request,
         active_section="files",
         is_authenticated=True,
+        is_guest=user.is_guest,
         extra={
             "body_class": "viewer-page",
             "doc": doc,
@@ -365,13 +386,14 @@ async def file_viewer_page(
     return templates.TemplateResponse(request=request, name="viewer.html", context=context)
 
 
-def _chat_not_found_response(request: Request) -> HTMLResponse:
+def _chat_not_found_response(request: Request, *, is_guest: bool = False) -> HTMLResponse:
     lang = resolve_lang(request.cookies.get("lang"))
     tr = make_translator(lang)
     not_found_ctx = _build_page_context(
         request,
         active_section="chat",
         is_authenticated=True,
+        is_guest=is_guest,
         extra={
             "not_found_title": tr("chat.not_found.title"),
             "not_found_body": tr("chat.not_found.body"),
@@ -411,6 +433,7 @@ async def new_chat_page(
         request,
         active_section="chat",
         is_authenticated=True,
+        is_guest=user.is_guest,
         extra={
             "body_class": "chat-page",
             "back_url": back_url,
@@ -437,7 +460,7 @@ async def saved_chat_page(
     try:
         parsed_chat_id = UUID(chat_id)
     except ValueError:
-        return _chat_not_found_response(request)
+        return _chat_not_found_response(request, is_guest=user.is_guest)
 
     try:
         chat, _messages, _citations = await chat_service.get_chat_detail(
@@ -446,7 +469,7 @@ async def saved_chat_page(
             parsed_chat_id,
         )
     except ChatServiceError:
-        return _chat_not_found_response(request)
+        return _chat_not_found_response(request, is_guest=user.is_guest)
 
     lang = resolve_lang(request.cookies.get("lang"))
     ready_files_count = await chat_service.count_ready_files(db_session, user.user_id)
@@ -462,6 +485,7 @@ async def saved_chat_page(
         request,
         active_section="chat",
         is_authenticated=True,
+        is_guest=user.is_guest,
         extra={
             "body_class": "chat-page",
             "back_url": back_url,
@@ -507,7 +531,12 @@ async def register_page(
 
 
 @router.get("/forgot-password", response_class=HTMLResponse)
-async def forgot_password_page(request: Request) -> HTMLResponse:
+async def forgot_password_page(
+    request: Request,
+    user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
+) -> Response:
+    if user is not None and user.is_guest:
+        return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     context = _build_page_context(
         request,
         active_section="auth",
@@ -520,8 +549,11 @@ async def forgot_password_page(request: Request) -> HTMLResponse:
 @router.get("/reset-password", response_class=HTMLResponse)
 async def reset_password_page(
     request: Request,
+    user: Annotated[AuthenticatedUser | None, Depends(optional_current_user)],
     error: Annotated[str | None, Query()] = None,
-) -> HTMLResponse:
+) -> Response:
+    if user is not None and user.is_guest:
+        return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     context = _build_page_context(
         request,
         active_section="auth",
@@ -544,5 +576,6 @@ async def ui_showcase_page(
         request,
         active_section="ui",
         is_authenticated=user is not None,
+        is_guest=bool(user and user.is_guest),
     )
     return templates.TemplateResponse(request=request, name="ui.html", context=context)

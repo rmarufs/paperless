@@ -120,6 +120,9 @@
       }
       endpoint = "/auth/password/reset";
       payload = { new_password: newPassword };
+    } else if (formType === "guest") {
+      endpoint = "/auth/guest";
+      payload = {};
     } else {
       return;
     }
@@ -157,8 +160,14 @@
         return;
       }
 
-      if (formType === "login" || formType === "reset") {
-        window.location.href = "/";
+      if (formType === "login" || formType === "reset" || formType === "guest") {
+        var redirectUrl =
+          formType === "guest" &&
+          typeof data.redirect_url === "string" &&
+          data.redirect_url
+            ? data.redirect_url
+            : "/";
+        window.location.href = redirectUrl;
         return;
       }
 

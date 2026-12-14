@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t("brand.name") }}{% endblock %}
+
+{% block content %}
+<div class="authbg">
+  <div class="authcard">
+    <div class="auth">
+      <h1>{{ t("guest.welcome.title") }}</h1>
+      <p class="lead">{{ t("guest.welcome.lead") }}</p>
+
+      <form
+        id="guest-start-form"
+        class="auth-form"
+        method="post"
+        action="/auth/guest"
+        data-form="guest"
+        data-msg-unavailable="{{ t('auth.error.service_unavailable') }}"
+        novalidate
+      >
+        <button type="submit" id="guest-start-btn" class="btn">
+          {{ t("guest.welcome.try_btn") }}
+        </button>
+
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+      </form>
+
+      <div class="welcome-foot">
+        <a href="/login" id="welcome-login-link" class="link">{{ t("guest.welcome.login_link") }}</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/auth.js" defer></script>
+{% endblock %}

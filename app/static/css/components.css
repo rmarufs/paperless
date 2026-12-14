@@ -564,6 +564,17 @@
   padding: 0;
 }
 
+.welcome-foot {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  text-align: center;
+}
+
+.welcome-foot .link {
+  padding: 0;
+}
+
 .auth-error {
   font-size: var(--text-sm);
   color: var(--err);

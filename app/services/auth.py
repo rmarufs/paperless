@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,25 @@ logger = logging.getLogger(__name__)
 _profile_repo = ProfileRepository()
 _collection_repo = CollectionRepository()
 
+GUEST_LAST_SEEN_MIN_INTERVAL = timedelta(minutes=10)
+
+
+async def touch_guest_last_seen(
+    session: AsyncSession,
+    user_id: UUID,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    await set_rls_user(session, user_id)
+    updated = await _profile_repo.touch_last_seen_if_stale(
+        session,
+        user_id,
+        now=now or datetime.now(UTC),
+        min_interval=GUEST_LAST_SEEN_MIN_INTERVAL,
+    )
+    await session.commit()
+    return updated
+
 
 async def ensure_user_initialized(
     session: AsyncSession,
@@ -41,16 +61,39 @@ async def ensure_user_initialized(
     await set_rls_user(session, auth_user.user_id)
 
     profile = await _profile_repo.get_by_user_id(session, auth_user.user_id)
+    now = datetime.now(UTC)
     if profile is None:
-        profile = await _profile_repo.create(
+        if auth_user.is_anonymous:
+            profile = await _profile_repo.create(
+                session,
+                auth_user.user_id,
+                first_name="",
+                last_name="",
+                profession="",
+                email="",
+                language=language,
+                theme=theme,
+                is_guest=True,
+                last_seen_at=now,
+            )
+        else:
+            profile = await _profile_repo.create(
+                session,
+                auth_user.user_id,
+                first_name=auth_user.first_name or "User",
+                last_name=auth_user.last_name or "",
+                profession=auth_user.profession or "",
+                email=auth_user.email,
+                language=language,
+                theme=theme,
+                is_guest=False,
+            )
+    elif auth_user.is_anonymous and profile.is_guest:
+        await _profile_repo.touch_last_seen_if_stale(
             session,
             auth_user.user_id,
-            first_name=auth_user.first_name or "User",
-            last_name=auth_user.last_name or "",
-            profession=auth_user.profession or "",
-            email=auth_user.email,
-            language=language,
-            theme=theme,
+            now=now,
+            min_interval=GUEST_LAST_SEEN_MIN_INTERVAL,
         )
 
     default_collection = await _collection_repo.get_default(session, auth_user.user_id)
@@ -95,6 +138,22 @@ class AuthService:
         )
         return auth_session, profile
 
+    async def login_as_guest(
+        self,
+        session: AsyncSession,
+        *,
+        language: SupportedLang,
+        theme: SupportedTheme,
+    ) -> tuple[AuthSession, Profile]:
+        auth_session = await self._auth.sign_in_anonymous()
+        profile = await ensure_user_initialized(
+            session,
+            auth_session.user,
+            language=language,
+            theme=theme,
+        )
+        return auth_session, profile
+
     async def logout(self, access_token: str | None) -> None:
         if not access_token:
             return
@@ -110,10 +169,13 @@ class AuthService:
         *,
         language: SupportedLang,
         theme: SupportedTheme,
+        guest_mode_enabled: bool = False,
     ) -> AuthSession:
         if not refresh_token:
             raise AuthError(AuthErrorCode.INVALID_TOKEN)
         auth_session = await self._auth.refresh(refresh_token)
+        if auth_session.user.is_anonymous and not guest_mode_enabled:
+            raise AuthError(AuthErrorCode.INVALID_TOKEN)
         await ensure_user_initialized(
             session,
             auth_session.user,

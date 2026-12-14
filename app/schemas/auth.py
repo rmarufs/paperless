@@ -98,6 +98,14 @@ class UserProfileResponse(BaseModel):
     email: str
     language: SupportedLang
     theme: SupportedTheme
+    is_guest: bool = False
+
+
+class GuestSessionResponse(BaseModel):
+    user_id: UUID
+    is_guest: bool
+    created: bool
+    redirect_url: str = "/"
 
 
 class MessageResponse(BaseModel):

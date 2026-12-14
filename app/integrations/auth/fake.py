@@ -68,6 +68,7 @@ class _StoredUser:
     last_name: str
     profession: str
     email_confirmed: bool = False
+    is_anonymous: bool = False
 
 
 class FakeAuthProvider:
@@ -155,9 +156,11 @@ class FakeAuthProvider:
                     last_name=str(item["last_name"]),
                     profession=str(item["profession"]),
                     email_confirmed=bool(item.get("email_confirmed", False)),
+                    is_anonymous=bool(item.get("is_anonymous", False)),
                 )
                 users_by_id[record.user_id] = record
-                users_by_email[record.email] = record
+                if record.email:
+                    users_by_email[record.email] = record
 
         self._users_by_id = users_by_id
         self._users_by_email = users_by_email
@@ -206,6 +209,7 @@ class FakeAuthProvider:
                     "last_name": u.last_name,
                     "profession": u.profession,
                     "email_confirmed": u.email_confirmed,
+                    "is_anonymous": u.is_anonymous,
                 }
                 for u in self._users_by_id.values()
             ],
@@ -281,6 +285,7 @@ class FakeAuthProvider:
             last_name=record.last_name,
             profession=record.profession,
             email_confirmed=record.email_confirmed,
+            is_anonymous=record.is_anonymous,
         )
 
     def issue_access_token(
@@ -291,9 +296,15 @@ class FakeAuthProvider:
         audience: str = "authenticated",
         private_key: Any | None = None,
         kid: str | None = None,
+        is_anonymous: bool | None = None,
     ) -> str:
         self._load_from_disk()
         record = self._users_by_id.get(user_id)
+        resolved_is_anonymous = (
+            is_anonymous
+            if is_anonymous is not None
+            else (record.is_anonymous if record is not None else False)
+        )
         now = datetime.now(UTC)
         ttl = self._access_ttl_seconds if expires_delta_seconds is None else expires_delta_seconds
         payload: dict[str, Any] = {
@@ -302,6 +313,7 @@ class FakeAuthProvider:
             "iat": int(now.timestamp()),
             "exp": int((now + timedelta(seconds=ttl)).timestamp()),
             "email": record.email if record else "",
+            "is_anonymous": resolved_is_anonymous,
             "user_metadata": {
                 "first_name": record.first_name if record else "",
                 "last_name": record.last_name if record else "",
@@ -379,15 +391,37 @@ class FakeAuthProvider:
     async def sign_in(self, email: str, password: str) -> AuthSession:
         self._load_from_disk()
         normalized_email = email.strip().lower()
+        if not normalized_email:
+            raise AuthError(AuthErrorCode.INVALID_CREDENTIALS)
         record = self._users_by_email.get(normalized_email)
-        if record is None or not _verify_password(
-            password,
-            record.password_salt,
-            record.password_hash,
+        if (
+            record is None
+            or record.is_anonymous
+            or not _verify_password(
+                password,
+                record.password_salt,
+                record.password_hash,
+            )
         ):
             raise AuthError(AuthErrorCode.INVALID_CREDENTIALS)
         if not record.email_confirmed:
             raise AuthError(AuthErrorCode.EMAIL_NOT_CONFIRMED)
+        return self._issue_session(record)
+
+    async def sign_in_anonymous(self) -> AuthSession:
+        self._load_from_disk()
+        record = _StoredUser(
+            user_id=uuid4(),
+            email="",
+            password_salt="",
+            password_hash="",
+            first_name="",
+            last_name="",
+            profession="",
+            email_confirmed=False,
+            is_anonymous=True,
+        )
+        self._users_by_id[record.user_id] = record
         return self._issue_session(record)
 
     async def refresh(self, refresh_token: str) -> AuthSession:

@@ -10,6 +10,7 @@ from app.integrations.auth.types import (
     AuthErrorCode,
     AuthSession,
     AuthUser,
+    DecodedAccessToken,
     SignUpResult,
     VerifyLinkType,
 )
@@ -104,6 +105,7 @@ def _parse_auth_user(user_data: dict[str, Any]) -> AuthUser:
         last_name=str(meta.get("last_name") or ""),
         profession=str(meta.get("profession") or ""),
         email_confirmed=bool(confirmed_at),
+        is_anonymous=user_data.get("is_anonymous") is True,
     )
 
 
@@ -242,6 +244,15 @@ class SupabaseAuthProvider:
         )
         return _parse_auth_session(data)
 
+    async def sign_in_anonymous(self) -> AuthSession:
+        data = await self._request(
+            "POST",
+            "/auth/v1/signup",
+            json_body={},
+            default_error=AuthErrorCode.SERVICE_UNAVAILABLE,
+        )
+        return _parse_auth_session(data)
+
     async def refresh(self, refresh_token: str) -> AuthSession:
         data = await self._request(
             "POST",
@@ -293,3 +304,6 @@ class SupabaseAuthProvider:
 
     async def get_user_id(self, access_token: str) -> UUID:
         return await self._verifier.verify_access_token(access_token)
+
+    async def decode_access_token(self, access_token: str) -> DecodedAccessToken:
+        return await self._verifier.decode_access_token(access_token)

@@ -67,8 +67,14 @@
     );
   }
 
+  function isGuest() {
+    return (
+      document.body && document.body.getAttribute("data-guest") === "true"
+    );
+  }
+
   function syncUserSettings(payload) {
-    if (!isAuthenticated()) {
+    if (!isAuthenticated() || isGuest()) {
       return Promise.resolve();
     }
     var csrf = getCookie("csrf_token");
@@ -167,6 +173,7 @@
       btn.disabled = true;
     }
     var csrf = getCookie("csrf_token");
+    var redirectTarget = isGuest() ? "/" : "/login";
     fetch("/auth/logout", {
       method: "POST",
       headers: {
@@ -175,7 +182,7 @@
     })
       .catch(function () {})
       .then(function () {
-        window.location.href = "/login";
+        window.location.href = redirectTarget;
       });
   }
 
