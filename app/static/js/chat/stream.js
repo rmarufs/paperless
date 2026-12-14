@@ -240,6 +240,11 @@ export function createChatStreamer(ctx) {
     }
 
     state.stopTypewriter = function () {
+      if (donePayload !== null && !finalized) {
+        finalizeCompletedTurn(donePayload);
+        stopped = true;
+        return;
+      }
       stopped = true;
       clearCursorAndRaf();
       if (finished && !finalized) {

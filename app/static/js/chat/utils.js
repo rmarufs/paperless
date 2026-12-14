@@ -149,7 +149,7 @@ export function getActiveViewerTarget() {
   var path = window.location.pathname || "";
   var match = path.match(/^\/files\/([^/]+)$/);
   if (!match) {
-    return { fileId: null, chunks: Object.create(null) };
+    return { fileId: null, chunks: Object.create(null), row: null };
   }
   var chunks = Object.create(null);
   var params = new URLSearchParams(window.location.search || "");
@@ -158,7 +158,11 @@ export function getActiveViewerTarget() {
       chunks[cid] = true;
     }
   });
-  return { fileId: decodeURIComponent(match[1]), chunks: chunks };
+  return {
+    fileId: decodeURIComponent(match[1]),
+    chunks: chunks,
+    row: params.get("row") || null,
+  };
 }
 
 export function getChatIdFromPath() {

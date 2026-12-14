@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models.file import File
 from app.db.session import set_rls_user
+from app.repositories.chats import ChatRepository
 from app.repositories.chunks import ChunkRepository
 from app.repositories.collections import CollectionRepository
 from app.repositories.file_contents import FileContentRepository
@@ -26,6 +27,7 @@ from app.services.ingestion import (
     parse,
     validate_file_before_parse,
 )
+from app.services.reprocess import _build_chunk_remapping
 from app.services.search import search_files_by_title
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ MAX_CONCURRENT_PARSES = 2
 FILE_PROCESSING_TIMEOUT_SECONDS = 60.0
 PROCESSING_INTERRUPTED_CODE = "processing_interrupted"
 
+_chat_repo = ChatRepository()
 _collection_repo = CollectionRepository()
 _file_repo = FileRepository()
 _content_repo = FileContentRepository()
@@ -266,9 +269,17 @@ class AsyncFileProcessor:
                 outline=outline_dicts,
                 structure=parsed_doc.structure,
             )
-            await _chunk_repo.replace_for_file(session, job.user_id, job.file_id, chunks)
-
             if job.mode == "replace":
+                old_chunks = await _chunk_repo.list_by_file_id(session, job.user_id, job.file_id)
+                new_chunks = await _chunk_repo.insert_for_file(
+                    session, job.user_id, job.file_id, chunks
+                )
+                if old_chunks:
+                    remap = _build_chunk_remapping(old_chunks, new_chunks)
+                    await _chat_repo.remap_citations_for_chunks(session, job.user_id, remap)
+                    await _chunk_repo.delete_by_ids(
+                        session, job.user_id, [c.id for c in old_chunks]
+                    )
                 await _file_repo.mark_replace_ready(
                     session,
                     job.user_id,
@@ -278,6 +289,7 @@ class AsyncFileProcessor:
                     size_bytes=job.size_bytes,
                 )
             else:
+                await _chunk_repo.replace_for_file(session, job.user_id, job.file_id, chunks)
                 await _file_repo.mark_ready(session, job.user_id, job.file_id)
 
     async def _persist_error(self, job: FileProcessingJob, error_code: str) -> None:

@@ -233,3 +233,48 @@ def test_long_document_splits_by_pages_and_sections_and_preserves_table_headers(
     part1_html = render_document_html(long_csv_md, part=csv_parts[1], lang="ru")
     assert "<table>" in part1_html
     assert "<th>Код</th>" in part1_html
+
+
+def test_highlight_ending_inside_markdown_url_does_not_leak_to_rest_of_document() -> None:
+    md = (
+        "Вводный абзац.\n\n"
+        "Подробности см. на [сайте компании](https://example.com/report/2026).\n\n"
+        "Следующий абзац не должен подсвечиваться."
+    )
+    end_inside_url = md.index("example.com") + len("example")
+    rendered = render_document_html(
+        md,
+        highlights=[HighlightSpan(index=0, char_start=0, char_end=end_inside_url)],
+        lang="ru",
+    )
+    parsed = _parse_tags(rendered)
+    assert parsed.unbalanced == []
+    assert parsed.stack == []
+    assert 'href="https://example.com/report/2026"' in rendered
+    assert '<mark class="hl" data-hl-idx="0" data-hl-indices="0">сайте компании</mark>' in rendered
+    assert "<p>Следующий абзац не должен подсвечиваться.</p>" in rendered
+    assert not any(0xE000 <= ord(ch) <= 0xE1FF for ch in rendered)
+
+
+def test_unclosed_highlight_marker_closes_at_block_boundary() -> None:
+    from app.services.viewer.highlights import _HL_START_BASE
+    from app.services.viewer.rendering import _find_text_end_markers, _ViewerHTMLProcessor
+
+    raw_html = (
+        f"<p>{chr(_HL_START_BASE)}Первый абзац с потерянным закрытием.</p><p>Второй абзац.</p>"
+    )
+    processor = _ViewerHTMLProcessor(
+        table_aria_label="Таблица",
+        present_end_indices=_find_text_end_markers(raw_html),
+    )
+    processor.feed(raw_html)
+    processor.close()
+    result = processor.get_html()
+
+    expected = (
+        '<mark class="hl" data-hl-idx="0" data-hl-indices="0">'
+        "Первый абзац с потерянным закрытием.</mark>"
+    )
+    assert expected in result
+    assert "<p>Второй абзац.</p>" in result
+    assert not any(0xE000 <= ord(ch) <= 0xE1FF for ch in result)

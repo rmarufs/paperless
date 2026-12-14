@@ -323,6 +323,7 @@ body.viewer-page nav.nav {
   border-radius: 4px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+  scroll-margin-top: 72px;
 }
 
 .doc mark.hl.is-active {

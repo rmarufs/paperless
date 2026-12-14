@@ -63,6 +63,21 @@ _ALLOWED_URL_SCHEMES: set[str] = {"http", "https"}
 _VOID_TAGS: frozenset[str] = frozenset({"br", "hr"})
 _NO_MARK_CONTAINER_TAGS: frozenset[str] = frozenset({"table", "thead", "tbody", "tr", "ul", "ol"})
 _OUTLINE_HEADING_TAGS: frozenset[str] = frozenset({"h1", "h2", "h3"})
+_BLOCK_BOUNDARY_TAGS: frozenset[str] = frozenset(
+    {"p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr", "table"}
+)
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+
+
+def _find_text_end_markers(cleaned_html: str) -> set[int]:
+    """Return highlight indices whose end PUA marker survived in HTML text nodes."""
+    text_only = _HTML_TAG_RE.sub("", cleaned_html)
+    present: set[int] = set()
+    for ch in text_only:
+        code = ord(ch)
+        if _HL_END_BASE <= code < _HL_END_BASE + MAX_HIGHLIGHT_FRAGMENTS:
+            present.add(code - _HL_END_BASE)
+    return present
 
 
 def _create_markdown_renderer() -> MarkdownIt:
@@ -96,12 +111,19 @@ def _format_attrs(attrs: list[tuple[str, str | None]]) -> str:
 class _ViewerHTMLProcessor(HTMLParser):
     """Post-process nh3-cleaned HTML: apply <mark class='hl'>, heading IDs, table wrappers."""
 
-    def __init__(self, *, table_aria_label: str) -> None:
+    def __init__(
+        self,
+        *,
+        table_aria_label: str,
+        present_end_indices: set[int] | None = None,
+    ) -> None:
         super().__init__(convert_charrefs=True)
         self._table_aria_label = table_aria_label
+        self._present_end_indices = present_end_indices
         self._out: list[str] = []
         self._active_hl: list[int] = []
         self._tag_stack: list[str] = []
+        self._pending_close_by_depth: dict[int, set[int]] = {}
         self._pending_heading: tuple[str, list[tuple[str, str | None]]] | None = None
 
     def _flush_pending_heading(
@@ -127,10 +149,27 @@ class _ViewerHTMLProcessor(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._flush_pending_heading()
 
+        # Strip any stray PUA markers from HTML attributes and capture leaked end markers.
+        cleaned_attrs: list[tuple[str, str | None]] = []
+        attr_end_indices: set[int] = set()
+        for name, value in attrs:
+            if value is not None:
+                for ch in value:
+                    code = ord(ch)
+                    if _HL_END_BASE <= code < _HL_END_BASE + MAX_HIGHLIGHT_FRAGMENTS:
+                        attr_end_indices.add(code - _HL_END_BASE)
+                value = _strip_all_markers(value)
+            cleaned_attrs.append((name, value))
+        attrs = cleaned_attrs
+
         if tag == "a":
             has_href = any(k == "href" and v for k, v in attrs)
             if not has_href:
                 self._tag_stack.append("a_unwrapped")
+                if attr_end_indices:
+                    self._pending_close_by_depth.setdefault(len(self._tag_stack), set()).update(
+                        attr_end_indices
+                    )
                 return
 
         if tag == "table":
@@ -141,11 +180,23 @@ class _ViewerHTMLProcessor(HTMLParser):
 
         if tag in _OUTLINE_HEADING_TAGS:
             self._tag_stack.append(tag)
+            if attr_end_indices:
+                self._pending_close_by_depth.setdefault(len(self._tag_stack), set()).update(
+                    attr_end_indices
+                )
             self._pending_heading = (tag, attrs)
             return
 
         if tag not in _VOID_TAGS:
             self._tag_stack.append(tag)
+            if attr_end_indices:
+                self._pending_close_by_depth.setdefault(len(self._tag_stack), set()).update(
+                    attr_end_indices
+                )
+        elif attr_end_indices:
+            for idx in attr_end_indices:
+                if idx in self._active_hl:
+                    self._active_hl.remove(idx)
         self._out.append(f"<{tag}{_format_attrs(attrs)}>")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -156,11 +207,23 @@ class _ViewerHTMLProcessor(HTMLParser):
         self._flush_pending_heading()
         if tag in _VOID_TAGS:
             return
+        closing_depth = len(self._tag_stack)
+        attr_closes = self._pending_close_by_depth.pop(closing_depth, None)
+        if attr_closes:
+            for idx in attr_closes:
+                if idx in self._active_hl:
+                    self._active_hl.remove(idx)
         if self._tag_stack and self._tag_stack[-1] == "a_unwrapped" and tag == "a":
             self._tag_stack.pop()
             return
         if self._tag_stack:
             self._tag_stack.pop()
+        if (
+            tag in _BLOCK_BOUNDARY_TAGS
+            and self._active_hl
+            and self._present_end_indices is not None
+        ):
+            self._active_hl = [idx for idx in self._active_hl if idx in self._present_end_indices]
         output_tag = "h2" if tag == "h1" else tag
         self._out.append(f"</{output_tag}>")
         if tag == "table":
@@ -233,7 +296,10 @@ def _render_markdown_block(
     raw_html = md_renderer.render(marked_md)
     cleaned_html = sanitize_html(raw_html)
 
-    processor = _ViewerHTMLProcessor(table_aria_label=t("viewer.table_aria", lang))
+    processor = _ViewerHTMLProcessor(
+        table_aria_label=t("viewer.table_aria", lang),
+        present_end_indices=_find_text_end_markers(cleaned_html),
+    )
     processor.feed(cleaned_html)
     processor.close()
     processed_html = processor.get_html()

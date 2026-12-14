@@ -228,6 +228,18 @@
         block: "center",
       });
 
+      var vhdEl = shellEl.querySelector(".vhd");
+      if (vhdEl) {
+        var stickyBottom = vhdEl.getBoundingClientRect().bottom;
+        var markTop = marks[0].getBoundingClientRect().top;
+        if (markTop < stickyBottom + 12) {
+          window.scrollBy({
+            top: markTop - stickyBottom - 16,
+            behavior: behavior || "smooth",
+          });
+        }
+      }
+
       var parentPage = marks[0].closest(".doc-page[data-page]");
       if (parentPage) {
         var pageNum = Number(parentPage.getAttribute("data-page"));
@@ -483,11 +495,113 @@
     }
   }
 
-  // Initial state: scroll to first highlight if chunks present
+  // Initial state: scroll to first highlight after fonts & side-chat layout settle
+  function waitForInitialLayout() {
+    var domReady =
+      document.readyState === "loading"
+        ? new Promise(function (resolve) {
+            document.addEventListener("DOMContentLoaded", resolve, { once: true });
+          })
+        : Promise.resolve();
+
+    var fontsReady =
+      document.fonts && document.fonts.ready
+        ? Promise.race([
+            document.fonts.ready.catch(function () {}),
+            new Promise(function (resolve) {
+              window.setTimeout(resolve, 1500);
+            }),
+          ])
+        : Promise.resolve();
+
+    return Promise.all([domReady, fontsReady]).then(function () {
+      return new Promise(function (resolve) {
+        window.requestAnimationFrame(function () {
+          window.requestAnimationFrame(resolve);
+        });
+      });
+    });
+  }
+
+  function watchInitialLayoutShift() {
+    var userInteracted = false;
+    var resizeObserver = null;
+    var classObserver = null;
+    var cleanupTimer = null;
+    var lastHeight = docEl ? docEl.scrollHeight : 0;
+
+    function cleanup() {
+      if (cleanupTimer !== null) {
+        window.clearTimeout(cleanupTimer);
+        cleanupTimer = null;
+      }
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      if (classObserver) {
+        classObserver.disconnect();
+        classObserver = null;
+      }
+      window.removeEventListener("wheel", onUserInteract);
+      window.removeEventListener("touchstart", onUserInteract);
+      window.removeEventListener("pointerdown", onUserInteract);
+      window.removeEventListener("keydown", onUserInteract);
+    }
+
+    function onUserInteract() {
+      userInteracted = true;
+      cleanup();
+    }
+
+    function recenterIfShifted() {
+      if (userInteracted) {
+        return;
+      }
+      var currentHeight = docEl ? docEl.scrollHeight : 0;
+      if (Math.abs(currentHeight - lastHeight) >= 8) {
+        lastHeight = currentHeight;
+        scrollToFragment(activeFragmentIndex, "instant");
+      }
+    }
+
+    window.addEventListener("wheel", onUserInteract, { passive: true, once: true });
+    window.addEventListener("touchstart", onUserInteract, { passive: true, once: true });
+    window.addEventListener("pointerdown", onUserInteract, { passive: true, once: true });
+    window.addEventListener("keydown", onUserInteract, { passive: true, once: true });
+
+    if (docEl && "ResizeObserver" in window) {
+      resizeObserver = new ResizeObserver(function () {
+        window.requestAnimationFrame(recenterIfShifted);
+      });
+      resizeObserver.observe(docEl);
+    }
+
+    if ("MutationObserver" in window && document.body) {
+      classObserver = new MutationObserver(function () {
+        if (!userInteracted) {
+          window.requestAnimationFrame(function () {
+            if (!userInteracted) {
+              scrollToFragment(activeFragmentIndex, "instant");
+            }
+          });
+        }
+      });
+      classObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+    }
+
+    cleanupTimer = window.setTimeout(cleanup, 800);
+  }
+
   updateHeaderLocation();
   if (fragments.length > 0) {
-    window.requestAnimationFrame(function () {
-      scrollToFragment(0, "instant");
+    waitForInitialLayout().then(function () {
+      scrollToFragment(0, "instant").then(function () {
+        watchInitialLayoutShift();
+      });
     });
   } else if (initialPart > 0) {
     var initSlot = getPartSlot(initialPart);

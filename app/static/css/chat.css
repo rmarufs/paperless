@@ -1014,6 +1014,10 @@ body.chat-page nav.nav {
     max-width: 680px;
     padding: 24px 36px 32px;
   }
+
+  body.has-side-chat .doc mark.hl {
+    scroll-margin-top: 136px;
+  }
 }
 
 @media (min-width: 1024px) and (max-width: 1199px) {

@@ -16,6 +16,35 @@ _LIST_PREFIX_RE = re.compile(r"^([ \t]*(?:[-*+]|\d+\.)[ \t]+)")
 _BLOCKQUOTE_PREFIX_RE = re.compile(r"^([ \t]*>[ \t]?)")
 _TABLE_SEP_LINE_RE = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+\s*$")
 _TABLE_ROW_LINE_RE = re.compile(r"^\|.*\|\s*$")
+_MD_LINK_RE = re.compile(r"!?\[[^\]\n]*\]\([^)\n]*\)")
+_MD_AUTOLINK_RE = re.compile(r"<https?://[^>\s]+>")
+
+
+def _adjust_out_of_markdown_links(text: str, pos: int, *, is_start: bool) -> int:
+    """Ensure highlight markers are never injected inside Markdown links or autolinks."""
+    line_start = text.rfind("\n", 0, pos) + 1
+    line_end = text.find("\n", line_start)
+    if line_end == -1:
+        line_end = len(text)
+    line = text[line_start:line_end]
+    rel = pos - line_start
+
+    for match in _MD_LINK_RE.finditer(line):
+        if match.start() < rel < match.end():
+            close_bracket = line.find("](", match.start(), match.end())
+            if is_start:
+                if close_bracket != -1 and rel < close_bracket:
+                    return line_start + match.start()
+                return line_start + match.end()
+            if rel <= match.start() + 1:
+                return line_start + match.start()
+            return line_start + match.end()
+
+    for match in _MD_AUTOLINK_RE.finditer(line):
+        if match.start() < rel < match.end():
+            return line_start + (match.start() if is_start else match.end())
+
+    return pos
 
 
 def _neutralize_reserved_pua(text: str) -> str:
@@ -55,18 +84,18 @@ def _adjust_start_offset(text: str, pos: int) -> int:
             after_pipe = line_start + 1
             if after_pipe < line_end and text[after_pipe] == " ":
                 after_pipe += 1
-            return min(after_pipe, line_end)
-        return pos
+            return _adjust_out_of_markdown_links(text, min(after_pipe, line_end), is_start=True)
+        return _adjust_out_of_markdown_links(text, pos, is_start=True)
 
     for pattern in (_HEADING_PREFIX_RE, _LIST_PREFIX_RE, _BLOCKQUOTE_PREFIX_RE):
         match = pattern.match(line)
         if match:
             prefix_end = line_start + match.end()
             if pos < prefix_end:
-                return prefix_end
+                return _adjust_out_of_markdown_links(text, prefix_end, is_start=True)
             break
 
-    return pos
+    return _adjust_out_of_markdown_links(text, pos, is_start=True)
 
 
 def _adjust_end_offset(text: str, pos: int) -> int:
@@ -99,9 +128,9 @@ def _adjust_end_offset(text: str, pos: int) -> int:
             while before_pipe > line_start and text[before_pipe - 1] in (" ", "\t"):
                 before_pipe -= 1
             if pos > before_pipe:
-                return before_pipe
+                return _adjust_out_of_markdown_links(text, before_pipe, is_start=False)
 
-    return pos
+    return _adjust_out_of_markdown_links(text, pos, is_start=False)
 
 
 def _inject_markers(

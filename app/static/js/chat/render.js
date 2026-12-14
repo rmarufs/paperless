@@ -85,12 +85,17 @@ export function createChatRenderer(ctx) {
     }
 
     var active = getActiveViewerTarget();
-    if (active.fileId === cit.file_id && active.chunks[cit.chunk_id]) {
+    var targetRow = cit.row !== undefined && cit.row !== null ? String(cit.row) : null;
+    if (
+      active.fileId === cit.file_id &&
+      active.chunks[cit.chunk_id] &&
+      active.row === targetRow
+    ) {
       var mark = document.querySelector("mark.hl");
       if (mark) {
         mark.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
       }
-      return;
     }
     window.location.href = targetUrl;
   }
