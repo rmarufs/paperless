@@ -374,3 +374,117 @@ async def test_guest_rls_isolation_between_guests_and_registered_user(
 
         col_names_b = [c["name"] for c in (await guest_b.get("/api/collections")).json()["items"]]
         assert "Секрет гостя А" not in col_names_b
+
+
+async def test_guest_ui_disabled_renders_no_guest_controls_or_banner(
+    test_app: FastAPI,
+) -> None:
+    test_app.state.custom_settings = settings.model_copy(
+        update={"GUEST_MODE_ENABLED": False},
+    )
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    fake_auth.seed_confirmed_user(
+        email="regular-off@example.com",
+        password="password123",
+        first_name="Анна",
+    )
+    transport = ASGITransport(app=test_app)
+
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        for auth_path in ("/login", "/register"):
+            resp = await client.get(auth_path)
+            assert resp.status_code == 200
+            assert 'id="guest-try-form"' not in resp.text
+            assert 'id="guest-try-btn"' not in resp.text
+
+        csrf = await _fetch_csrf_headers(client)
+        login_resp = await client.post(
+            "/auth/login",
+            headers=csrf,
+            json={"email": "regular-off@example.com", "password": "password123"},
+        )
+        assert login_resp.status_code == 200
+
+        for app_path in ("/", "/files", "/chat"):
+            page_resp = await client.get(app_path)
+            assert page_resp.status_code == 200
+            assert 'id="guest-header-indicator"' not in page_resp.text
+            assert 'id="guest-notice-banner"' not in page_resp.text
+            assert 'id="logout-dialog-body"' not in page_resp.text
+
+
+async def test_guest_ui_enabled_renders_controls_indicator_banner_and_logout_warning(
+    test_app: FastAPI,
+) -> None:
+    test_app.state.custom_settings = settings.model_copy(
+        update={"GUEST_MODE_ENABLED": True, "GUEST_TTL_DAYS": 7},
+    )
+    fake_auth: FakeAuthProvider = test_app.state.auth_provider
+    fake_auth.seed_confirmed_user(
+        email="regular-on@example.com",
+        password="password123",
+        first_name="Игорь",
+    )
+    transport = ASGITransport(app=test_app)
+
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as guest_client,
+        AsyncClient(transport=transport, base_url="http://test") as regular_client,
+    ):
+        # Anonymous visitor sees secondary guest entry button on /login and /register (RU & EN)
+        for auth_path in ("/login", "/register"):
+            ru_resp = await guest_client.get(auth_path)
+            assert ru_resp.status_code == 200
+            assert 'id="guest-try-form"' in ru_resp.text
+            assert 'action="/auth/guest"' in ru_resp.text
+            assert "Попробовать без регистрации" in ru_resp.text
+
+            en_resp = await guest_client.get(auth_path, cookies={"lang": "en"})
+            assert en_resp.status_code == 200
+            assert "Try without signing up" in en_resp.text
+
+        # Start guest session
+        csrf_g = await _fetch_csrf_headers(guest_client)
+        assert (await guest_client.post("/auth/guest", headers=csrf_g)).status_code == 200
+
+        # Guest sees header indicator, one-time banner markup with TTL, and logout warning
+        for app_path in ("/", "/files", "/chat"):
+            g_resp = await guest_client.get(app_path)
+            assert g_resp.status_code == 200
+            assert 'id="guest-header-indicator"' in g_resp.text
+            assert 'id="guest-header-register"' in g_resp.text
+            assert "Гостевой режим" in g_resp.text
+            assert 'id="guest-notice-banner"' in g_resp.text
+            assert "7" in g_resp.text
+            assert 'id="logout-dialog-body"' in g_resp.text
+
+        # EN check for guest UI
+        g_en = await guest_client.get("/", cookies={"lang": "en"})
+        assert g_en.status_code == 200
+        assert "Guest mode" in g_en.text
+        assert (
+            "Guest data won&#39;t be saved" in g_en.text or "Guest data won't be saved" in g_en.text
+        )
+
+        # Existing guest visiting /register does NOT see redundant "try without signing up" form
+        g_reg = await guest_client.get("/register")
+        assert g_reg.status_code == 200
+        assert 'id="guest-try-form"' not in g_reg.text
+        assert 'id="guest-try-btn"' not in g_reg.text
+
+        # Regular logged-in user sees NONE of the guest UI elements even when flag is enabled
+        csrf_r = await _fetch_csrf_headers(regular_client)
+        assert (
+            await regular_client.post(
+                "/auth/login",
+                headers=csrf_r,
+                json={"email": "regular-on@example.com", "password": "password123"},
+            )
+        ).status_code == 200
+
+        for app_path in ("/", "/files", "/chat"):
+            r_resp = await regular_client.get(app_path)
+            assert r_resp.status_code == 200
+            assert 'id="guest-header-indicator"' not in r_resp.text
+            assert 'id="guest-notice-banner"' not in r_resp.text
+            assert 'id="logout-dialog-body"' not in r_resp.text

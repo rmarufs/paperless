@@ -104,6 +104,7 @@ export function createUploadController(ctx) {
       showAlert(errors.join(" "), { showRegister: showRegister });
     }
     if (anyUploaded) {
+      window.dispatchEvent(new CustomEvent("paperless:guest-action"));
       fetchCollections();
       syncPolling();
     }

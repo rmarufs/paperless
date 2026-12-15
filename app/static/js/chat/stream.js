@@ -79,6 +79,7 @@ export function createChatStreamer(ctx) {
     var tableAriaLabel = getLang() === "en" ? "Document table" : "Таблица документа";
 
     renderer.clearFailedTurn();
+    window.dispatchEvent(new CustomEvent("paperless:guest-action"));
     setMessagesVisible(true);
     state.autoScroll = true;
     state.isStreaming = true;

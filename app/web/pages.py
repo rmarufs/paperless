@@ -52,6 +52,13 @@ def _build_page_context(
 ) -> dict[str, Any]:
     lang = resolve_lang(request.cookies.get("lang"))
     theme = resolve_theme(request.cookies.get("theme"))
+    active_settings = get_active_settings(request)
+    guest_mode_enabled = active_settings.GUEST_MODE_ENABLED
+    show_guest_ui = guest_mode_enabled and is_authenticated and is_guest
+    guest_ttl_days = active_settings.GUEST_TTL_DAYS
+    guest_banner_body = (
+        TRANSLATIONS[lang]["guest.banner.body"].format(days=guest_ttl_days) if show_guest_ui else ""
+    )
     show_chat_panel = is_authenticated and not hide_nav and active_section != "chat"
     ctx: dict[str, Any] = {
         "lang": lang,
@@ -59,6 +66,10 @@ def _build_page_context(
         "active_section": active_section,
         "is_authenticated": is_authenticated,
         "is_guest": is_guest,
+        "guest_mode_enabled": guest_mode_enabled,
+        "show_guest_ui": show_guest_ui,
+        "guest_ttl_days": guest_ttl_days,
+        "guest_banner_body": guest_banner_body,
         "hide_nav": hide_nav,
         "show_chat_panel": show_chat_panel,
         "t": make_translator(lang),
@@ -520,11 +531,13 @@ async def login_page(
 ) -> Response:
     if user is not None:
         return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    active_settings = get_active_settings(request)
     context = _build_page_context(
         request,
         active_section="auth",
         is_authenticated=False,
         hide_nav=True,
+        extra={"show_guest_try_btn": active_settings.GUEST_MODE_ENABLED},
     )
     return templates.TemplateResponse(request=request, name="login.html", context=context)
 
@@ -536,11 +549,13 @@ async def register_page(
 ) -> Response:
     if user is not None and not user.is_guest:
         return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    active_settings = get_active_settings(request)
     context = _build_page_context(
         request,
         active_section="auth",
         is_authenticated=False,
         hide_nav=True,
+        extra={"show_guest_try_btn": active_settings.GUEST_MODE_ENABLED and user is None},
     )
     return templates.TemplateResponse(request=request, name="register.html", context=context)
 

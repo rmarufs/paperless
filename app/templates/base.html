@@ -17,8 +17,8 @@
   {% endif %}
   {% block head %}{% endblock %}
 </head>
-<body data-authenticated="{{ 'true' if is_authenticated else 'false' }}" data-guest="{{ 'true' if is_guest else 'false' }}"{% if body_class %} class="{{ body_class }}"{% endif %}>
-  <header class="site-header">
+<body data-authenticated="{{ 'true' if is_authenticated else 'false' }}" data-guest="{{ 'true' if is_guest else 'false' }}" data-active-section="{{ active_section }}"{% if body_class %} class="{{ body_class }}"{% endif %}>
+  <header class="site-header{% if show_guest_ui %} has-guest-bar{% endif %}">
     <a href="/" class="word">Paper<span>less</span></a>
 
     {% if not hide_nav %}
@@ -34,6 +34,13 @@
         {% if active_section == 'files' %}aria-current="page"{% endif %}
       >{{ t("nav.files") }}</a>
     </nav>
+    {% endif %}
+
+    {% if show_guest_ui %}
+    <div id="guest-header-indicator" class="guest-indicator" aria-label="{{ t('guest.badge') }}">
+      <span class="guest-badge">{{ t("guest.badge") }}</span>
+      <a href="/register" id="guest-header-register" class="guest-register-link">{{ t("guest.cta.register") }}</a>
+    </div>
     {% endif %}
 
     <div class="tools">
@@ -104,6 +111,36 @@
 
   <div class="app-workspace">
     <main class="page-main">
+      {% if show_guest_ui %}
+      <div
+        id="guest-notice-banner"
+        class="guest-banner"
+        role="region"
+        aria-label="{{ t('guest.banner.aria') }}"
+        data-guest-banner
+        hidden
+      >
+        <div class="guest-banner-copy">
+          <p class="guest-banner-title">{{ t("guest.banner.title") }}</p>
+          <p class="guest-banner-body">{{ guest_banner_body }}</p>
+        </div>
+        <div class="guest-banner-actions">
+          <a href="/register" class="guest-banner-cta">{{ t("guest.cta.register") }}</a>
+          <button
+            type="button"
+            id="guest-banner-close"
+            class="guest-banner-close"
+            data-action="dismiss-guest-banner"
+            aria-label="{{ t('guest.banner.dismiss') }}"
+            title="{{ t('guest.banner.dismiss') }}"
+          >
+            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 3l8 8M11 3l-8 8"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
 
@@ -205,8 +242,12 @@
     class="app-dialog"
     closedby="any"
     aria-labelledby="logout-dialog-title"
+    {% if show_guest_ui %}aria-describedby="logout-dialog-body"{% endif %}
   >
     <h2 id="logout-dialog-title" class="dialog-title">{{ t("auth.guest_logout_dialog.title") if is_guest else t("auth.logout_dialog.title") }}</h2>
+    {% if show_guest_ui %}
+    <p id="logout-dialog-body" class="dialog-body">{{ t("auth.guest_logout_dialog.body") }}</p>
+    {% endif %}
     <form method="dialog" class="dialog-actions">
       <button
         type="submit"

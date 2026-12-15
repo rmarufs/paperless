@@ -111,6 +111,7 @@ export function createHomeUploadController(ctx) {
         uploadInput.value = "";
       }
       if (uploadedAny) {
+        window.dispatchEvent(new CustomEvent("paperless:guest-action"));
         state.uploadedFromHome = true;
         state.uploadedFileIds = uploadedIds;
         loadAllData();

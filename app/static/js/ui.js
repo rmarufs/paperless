@@ -5,6 +5,7 @@
   var PRESS_DURATION_MS = 120;
   var TOAST_DURATION_MS = 1500;
   var LANG_SWITCH_STORAGE_KEY = "paperless_lang_switched";
+  var GUEST_BANNER_STORAGE_KEY = "paperless_guest_banner_dismissed";
   var NEXT_THEME = {
     system: "light",
     light: "dark",
@@ -168,9 +169,52 @@
     showToolToast(langBtn.getAttribute("data-toast-label") || "");
   }
 
+  function isGuestBannerDismissed() {
+    try {
+      return window.sessionStorage.getItem(GUEST_BANNER_STORAGE_KEY) === "1";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function markGuestBannerDismissed() {
+    try {
+      window.sessionStorage.setItem(GUEST_BANNER_STORAGE_KEY, "1");
+    } catch (_err) {
+      // Ignore storage failures in restricted contexts
+    }
+  }
+
+  function clearGuestBannerDismissed() {
+    try {
+      window.sessionStorage.removeItem(GUEST_BANNER_STORAGE_KEY);
+    } catch (_err) {
+      // Ignore storage failures in restricted contexts
+    }
+  }
+
+  function showGuestBannerIfNeeded() {
+    var banner = document.getElementById("guest-notice-banner");
+    if (!banner || !isGuest() || isGuestBannerDismissed()) {
+      return;
+    }
+    banner.hidden = false;
+  }
+
+  function dismissGuestBanner() {
+    markGuestBannerDismissed();
+    var banner = document.getElementById("guest-notice-banner");
+    if (banner) {
+      banner.hidden = true;
+    }
+  }
+
   function performLogout(btn) {
     if (btn) {
       btn.disabled = true;
+    }
+    if (isGuest()) {
+      clearGuestBannerDismissed();
     }
     var csrf = getCookie("csrf_token");
     var redirectTarget = isGuest() ? "/" : "/login";
@@ -251,8 +295,23 @@
     if (logoutBtn) {
       event.preventDefault();
       handleLogout(logoutBtn);
+      return;
+    }
+    var dismissBannerBtn = target.closest('[data-action="dismiss-guest-banner"]');
+    if (dismissBannerBtn) {
+      event.preventDefault();
+      dismissGuestBanner();
     }
   });
+
+  window.addEventListener("paperless:guest-action", showGuestBannerIfNeeded);
+
+  if (
+    document.body &&
+    document.body.getAttribute("data-active-section") === "home"
+  ) {
+    showGuestBannerIfNeeded();
+  }
 
   handlePostLangReloadFeedback();
 })();

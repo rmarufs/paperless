@@ -10,7 +10,7 @@
   }
 
   function showError(form, message) {
-    var errorEl = form.querySelector("#auth-error");
+    var errorEl = form.querySelector(".auth-error");
     if (!errorEl) {
       return;
     }
@@ -19,7 +19,7 @@
   }
 
   function clearError(form) {
-    var errorEl = form.querySelector("#auth-error");
+    var errorEl = form.querySelector(".auth-error");
     if (!errorEl) {
       return;
     }
@@ -175,10 +175,14 @@
         var sentEmailEl = document.getElementById("register-sent-email");
         var regSuccessEl = document.getElementById("register-success");
         var regFooterEl = document.getElementById("register-footer");
+        var guestTryForm = document.getElementById("guest-try-form");
         if (sentEmailEl) {
           sentEmailEl.textContent = payload.email;
         }
         form.hidden = true;
+        if (guestTryForm) {
+          guestTryForm.hidden = true;
+        }
         if (regFooterEl) {
           regFooterEl.hidden = true;
         }

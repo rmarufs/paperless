@@ -259,3 +259,123 @@ def test_guest_question_limit_shows_remaining_and_register_cta(
         assert page.locator("#register-form").is_visible()
 
     run_in_playwright(_scenario)
+
+
+def test_guest_entry_from_login_and_register_pages(
+    run_in_playwright: PlaywrightRunner,
+    guest_live_server_url: str,
+) -> None:
+    def _scenario(page: Page) -> None:
+        page.set_viewport_size({"width": 1440, "height": 900})
+
+        # 1. Start guest session from /login
+        page.goto(f"{guest_live_server_url}/login", wait_until="networkidle")
+        assert page.locator("#guest-try-btn").is_visible()
+        page.click("#guest-try-btn")
+        page.locator("#home-page").wait_for(state="visible", timeout=10000)
+        assert page.locator("body").get_attribute("data-guest") == "true"
+        assert page.locator("#guest-header-indicator").is_visible()
+
+        # 2. Visiting /register while already a guest hides the guest-try button
+        page.goto(f"{guest_live_server_url}/register", wait_until="networkidle")
+        assert page.locator("#register-form").is_visible()
+        assert page.locator("#guest-try-btn").count() == 0
+
+        # 3. Exit guest mode via logout dialog
+        page.goto(f"{guest_live_server_url}/", wait_until="networkidle")
+        page.click("#logout-btn")
+        page.locator("#logout-confirm-dialog").wait_for(state="visible", timeout=5000)
+        assert page.locator("#logout-dialog-body").is_visible()
+        page.click("#logout-confirm-btn")
+        page.locator("#guest-start-btn").wait_for(state="visible", timeout=10000)
+
+        # 4. Start guest session from /register
+        page.goto(f"{guest_live_server_url}/register", wait_until="networkidle")
+        assert page.locator("#guest-try-btn").is_visible()
+        page.click("#guest-try-btn")
+        page.locator("#home-page").wait_for(state="visible", timeout=10000)
+        assert page.locator("body").get_attribute("data-guest") == "true"
+
+    run_in_playwright(_scenario)
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        (1440, 900),
+        (390, 844),
+    ],
+)
+def test_guest_header_indicator_banner_once_and_logout_dialog_e2e(
+    run_in_playwright: PlaywrightRunner,
+    guest_live_server_url: str,
+    width: int,
+    height: int,
+) -> None:
+    def _scenario(page: Page) -> None:
+        console_errors: list[str] = []
+        page_errors: list[str] = []
+
+        def _on_console(msg: ConsoleMessage) -> None:
+            if msg.type == "error":
+                console_errors.append(msg.text)
+
+        page.on("console", _on_console)
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        page.set_viewport_size({"width": width, "height": height})
+
+        # Start guest session
+        page.goto(f"{guest_live_server_url}/", wait_until="networkidle")
+        page.click("#guest-start-btn")
+        page.locator("#home-page").wait_for(state="visible", timeout=10000)
+
+        # Quiet header indicator & register link visible without horizontal overflow
+        assert page.locator("#guest-header-indicator").is_visible()
+        assert "Гостевой режим" in page.locator("#guest-header-indicator").inner_text()
+        reg_link = page.locator("#guest-header-register")
+        assert reg_link.is_visible()
+        assert reg_link.get_attribute("href") == "/register"
+
+        # One-time banner appears on first visit to home with TTL and cookie/device warning
+        banner = page.locator("#guest-notice-banner")
+        banner.wait_for(state="visible", timeout=5000)
+        banner_text = banner.inner_text()
+        assert "Данные гостя не сохранятся" in banner_text
+        assert "7" in banner_text
+        assert not _has_horizontal_scroll(page)
+
+        # Check dark theme layout as well
+        page.click("#theme-toggle")
+        page.click("#theme-toggle")
+        assert not _has_horizontal_scroll(page)
+
+        # Dismiss banner -> hidden immediately and stays hidden across reload & navigation
+        page.click("#guest-banner-close")
+        banner.wait_for(state="hidden", timeout=5000)
+        page.reload(wait_until="networkidle")
+        assert banner.is_hidden()
+
+        page.goto(f"{guest_live_server_url}/files", wait_until="networkidle")
+        assert page.locator("#guest-header-indicator").is_visible()
+        assert banner.is_hidden()
+        assert not _has_horizontal_scroll(page)
+
+        # Logout dialog shows warning; cancel keeps session, confirm exits guest mode
+        page.click("#logout-btn")
+        dialog = page.locator("#logout-confirm-dialog")
+        dialog.wait_for(state="visible", timeout=5000)
+        assert page.locator("#logout-dialog-body").is_visible()
+        assert "потерян" in page.locator("#logout-dialog-body").inner_text()
+        page.click("#logout-cancel-btn")
+        dialog.wait_for(state="hidden", timeout=5000)
+        assert page.locator("body").get_attribute("data-guest") == "true"
+
+        page.click("#logout-btn")
+        dialog.wait_for(state="visible", timeout=5000)
+        page.click("#logout-confirm-btn")
+        page.locator("#guest-start-btn").wait_for(state="visible", timeout=10000)
+
+        assert console_errors == []
+        assert page_errors == []
+
+    run_in_playwright(_scenario)
