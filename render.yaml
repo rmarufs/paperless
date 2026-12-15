@@ -36,3 +36,6 @@ services:
         sync: false
       - key: APP_BASE_URL
         sync: false
+      # GUEST_MODE_ENABLED намеренно не задан (по умолчанию false): гостевой режим на проде
+      # выключен до завершения этапов 11.4–11.6 (интерфейс, перенос при регистрации, очистка TTL)
+      # и настройки Anonymous Sign-Ins в Supabase + GUEST_IP_HASH_SALT.

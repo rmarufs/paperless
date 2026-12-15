@@ -8,9 +8,9 @@ A personal document workspace with search and chat. Upload files, ask questions,
 
 - **7 formats:** PDF, DOC, DOCX, TXT, XLS, XLSX, CSV. Originals aren't stored, only cleaned Markdown and addressable chunks.
 - **Collections & search:** fuzzy title search (`pg_trgm`) and full-text search (Russian, English, simple).
-- **Viewer:** table of contents, PDF pages, Excel sheets, quote highlighting.
-- **Cited chat:** up to 6 tool steps per answer (search, file outline, table filter), SSE streaming, server-side citation checks.
-- **UI & security:** RU/EN, light/dark (OLED)/system themes, responsive layout, RLS data isolation, CSRF, CSP, rate limiting.
+- **Viewer:** table of contents, PDF pages, Excel sheets, precise multi-span quote highlighting with "Fragment i of N" navigation.
+- **Cited chat:** concise answers grounded strictly in your files, up to 6 tool steps per answer (`list_files`, `search_documents`, `get_file_structure`, `query_table`), relevance threshold filtering, live Markdown SSE streaming, server-side citation checks, and one source card per file.
+- **UI & security:** RU/EN, light/dark (OLED)/system themes, responsive layout, RLS data isolation, CSRF, CSP, rate limiting, and optional guest mode (behind `GUEST_MODE_ENABLED`, off by default).
 
 ## Stack
 
@@ -65,12 +65,13 @@ Tests use the `paperless_test` database and local fakes, so no internet access i
 | `APP_BASE_URL` | Base URL for email links and `Origin` checks |
 | `SECRET_KEY` | CSRF signing secret, at least 32 characters (required in production) |
 | `TRUST_PROXY` | Trust `X-Forwarded-For` (set `true` behind Render) |
+| `GUEST_MODE_ENABLED` | Enable anonymous guest mode (`false` by default; see `GUEST_*` and `GUEST_IP_HASH_SALT` in `.env.example`) |
 
-See `.env.example` for the full list, including the test DB URLs, size limits and timeouts.
+See `.env.example` for the full list, including the test DB URLs, guest limits, size limits and timeouts.
 
 ## Deployment
 
-Deployed on Render (Docker, `frankfurt` / EU Central region) with Supabase (PostgreSQL + Auth) and Gmail SMTP. See `docs/deploy.md` for the full setup and deployment guide.
+Deployed on Render (Docker, `frankfurt` / EU Central region) with Supabase (PostgreSQL + Auth) and Gmail SMTP. Guest mode (`GUEST_MODE_ENABLED`) is kept disabled in production until stages 11.4–11.6 are complete. See `docs/deploy.md` for the full setup and deployment guide.
 
 ## Known limitations
 
